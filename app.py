@@ -547,6 +547,32 @@ st.write(
     "Market-wide tracking of high-conviction open-market executive purchases ($50,000+)."
 )
 
+with st.expander("ℹ️ How this works & its limits"):
+    st.markdown("""
+**What is tracked.** Open-market stock purchases (SEC Form 4, transaction code P) of **$50,000 or more** in a
+single filing day, by company insiders and large holders. Coverage starts **November 2025**.
+
+**What is left out.** Purchases that are part of an IPO, follow-on offering or private placement (identified from the
+filing's own footnotes and price patterns), market makers, mutual funds, non-US listings and weekend-dated filings.
+A few filings are checked and excluded by hand. No filter is perfect, so always confirm important trades on
+[SEC EDGAR](https://www.sec.gov/edgar/search/).
+
+**Buyers.** A person and the funds or firms that file *together* with them on the same Form 4 are combined into one
+buyer. Similar names are never merged unless confirmed by hand.
+
+**Track record.** Purchases of the same stock by the same buyer within 30 days count as **one buying episode**,
+measured from its first purchase. Returns are the stock's price change over 60 and 180 days compared with a
+benchmark chosen by company size at purchase (small = IWM, mid = IJH, large = SPY). A buyer is only rated after
+**3 matured episodes**: Strong (average alpha +5% or more), Medium (-2% to +5%), Poor (below -2%).
+Stocks that were delisted or acquired have no price data. These are counted in the "No Price Data" column,
+and a ⚠️ next to a rating means over 20% of that buyer's episodes could not be scored.
+
+**Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
+so the newest rows are the least verified.
+
+*This is research information, not investment advice. Past results do not predict future returns.*
+""")
+
 st.sidebar.header("Filter Dashboard")
 selected_year = st.sidebar.selectbox(
     "Filter by Year (Live Feed)", ["All Years", "2026", "2025", "2024", "Older"]
