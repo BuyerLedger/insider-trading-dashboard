@@ -78,6 +78,30 @@ FROM names n
 WHERE t.buyer_id IS NULL AND n.n_buyers = 1
   AND n.nm = lower(regexp_replace(trim(t.insider_name), '\s+', ' ', 'g'));
 
+-- ROLE FIX: the live feed labels most people "Director/Other". The SEC filing states the real role:
+-- officer title (CEO, CFO...) > Director / 10% Owner > Officer. Only vague titles are replaced.
+UPDATE insider_trades t SET insider_title = r.role
+FROM (
+  SELECT DISTINCT ON (t2.id) t2.id,
+    CASE
+      WHEN fo.is_officer AND COALESCE(NULLIF(trim(fo.officer_title), ''), '') <> '' THEN trim(fo.officer_title)
+      WHEN fo.is_director AND fo.is_ten_pct THEN 'Director, 10% Owner'
+      WHEN fo.is_director THEN 'Director'
+      WHEN fo.is_ten_pct THEN '10% Owner'
+      WHEN fo.is_officer THEN 'Officer'
+      WHEN COALESCE(NULLIF(trim(fo.other_text), ''), '') <> '' THEN trim(fo.other_text)
+      ELSE NULL END AS role
+  FROM insider_trades t2
+  JOIN sec_filings f ON f.ticker = t2.ticker AND f.superseded_by IS NULL
+  JOIN purchase_lines pl ON pl.accession_number = f.accession_number AND pl.transaction_date = t2.transaction_date
+  JOIN filing_owners fo ON fo.accession_number = f.accession_number
+       AND lower(regexp_replace(trim(fo.owner_name), '\s+', ' ', 'g'))
+         = lower(regexp_replace(trim(t2.insider_name), '\s+', ' ', 'g'))
+  WHERE t2.insider_title IN ('Director/Other', 'See Remarks', 'Insider')
+  ORDER BY t2.id, f.filing_date DESC, f.accession_number
+) r
+WHERE r.id = t.id AND r.role IS NOT NULL;
+
 SELECT COUNT(*)                                     AS visible_rows,
        COUNT(*) FILTER (WHERE t.buyer_id IS NOT NULL) AS linked,
        COUNT(*) FILTER (WHERE t.buyer_id IS NULL)     AS unlinked,
