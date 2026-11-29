@@ -350,7 +350,7 @@ def load_filtered_feed(selected_year, selected_month, max_rows):
 
 
 @st.cache_data(ttl=600)
-def load_full_history_for_directory(limit_rows=20000):
+def load_full_history_for_directory(limit_rows=60000):
     """Fast load using ONLY pre-computed Supabase columns (zero live yfinance calls) so Tab 2 loads instantaneously."""
     conn = get_db_connection()
     try:
@@ -440,7 +440,7 @@ st.write(
 with st.expander("ℹ️ How this works & its limits"):
     st.markdown("""
 **What is tracked.** Open-market stock purchases (SEC Form 4, transaction code P) of **$50,000 or more** in a
-single filing day, by company insiders and large holders. Coverage starts **November 2025**.
+single filing day, by company insiders and large holders. Coverage starts **January 2024**.
 
 **What is left out.** Purchases that are part of an IPO, follow-on offering or private placement (identified from the
 filing's own footnotes and price patterns), market makers, mutual funds, non-US listings and weekend-dated filings.
