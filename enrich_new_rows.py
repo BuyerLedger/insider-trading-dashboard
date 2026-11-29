@@ -8,7 +8,7 @@ comparable with every other row. Nothing is inserted, and nothing already filled
 
 Usage
   python enrich_new_rows.py          # only rows added by sec_backfill.sql that are still empty
-  python enrich_new_rows.py --all    # ANY visible row since 2025-11-01 whose market cap is empty
+  python enrich_new_rows.py --all    # ANY visible row since 2024-01-01 whose market cap is empty
 
 Safe to re-run: it picks up exactly the rows that are still empty (so lookups that failed
 because of a Yahoo hiccup are retried, and finished rows are skipped). Progress is saved every
@@ -86,8 +86,8 @@ SELECT_SQL = """
     FROM insider_trades
     WHERE is_canonical AND cardinality(dq_hard) = 0
       AND market_cap IS NULL
-      AND transaction_date >= DATE '2025-11-01'
-      AND (%s OR created_at = %s::timestamptz)
+      AND transaction_date >= DATE '2024-01-01'
+      AND (%s OR created_at >= %s::timestamptz)
     ORDER BY ticker, transaction_date
 """
 
