@@ -6,7 +6,7 @@ on:
       quarters:
         description: "Comma-separated SEC quarters to load"
         required: true
-        default: "2025q4,2026q1,2026q2,2026q3"
+        default: "2024q1,2024q2,2024q3,2024q4,2025q1,2025q2,2025q3"
 
 # Share the lock with the live ETL and Patch Prices so nothing writes at the same time
 concurrency:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   load:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
