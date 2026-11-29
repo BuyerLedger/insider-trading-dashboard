@@ -153,7 +153,7 @@ def add_signal_tags(df):
                        (modestly better results than solo buys, small and uncertain edge)
       * Mega-cap     - company worth over $10B at purchase (lagged its benchmark at 60 and 180 days)
     Everything else (title, dollar size, size of position increase) showed no reliable effect,
-    so it is NOT scored. A dash means: no evidence-backed signal.
+    so it is NOT scored. Blank means: no evidence-backed signal.
     """
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
     df = df.sort_values(by="parsed_date", ascending=True).reset_index(drop=True)
@@ -173,7 +173,7 @@ def add_signal_tags(df):
         mc = row.get("market_cap")
         if pd.notnull(mc) and float(mc) > 10e9:
             t.append("🏛️ Mega-cap (historically weaker)")
-        tags.append(" · ".join(t) if t else "—")
+        tags.append(" · ".join(t))
 
     df["Signals"] = tags
     df["Insiders in 30d"] = n_insiders
@@ -460,7 +460,7 @@ and a ⚠️ next to a rating means over 20% of that buyer's episodes could not 
 **Signal tags (no score).** We tested every idea we could (insider title, dollar size, position increase,
 company size, sector, cluster buying, prior record) against actual results. Almost nothing predicted outcomes
 reliably, so we do not give a score. Only two tags survive: **Cluster buy** and **Mega-cap** (companies over $10B
-lagged their benchmark). A dash means no evidence-backed signal. The data covers about 10 months and one market
+lagged their benchmark). A blank means no evidence-backed signal. The data covers about 10 months and one market
 regime, so even these tags are modest and uncertain. A buyer's own track record is shown on the second tab.
 
 **Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
@@ -500,7 +500,7 @@ st.sidebar.markdown("### 📖 Signal Tags")
 st.sidebar.markdown("""
 - **👥 Cluster buy**: 2+ different insiders bought the same stock within 30 days.
 - **🏛️ Mega-cap**: company over $10B; historically lagged its benchmark.
-- **—** : no evidence-backed signal. Most purchases have none, and that is intentional.
+- **Blank**: no evidence-backed signal. Most purchases have none, and that is intentional.
 
 Tags come from tests on this site's own data. They describe what happened historically; they are not predictions.
 """)
@@ -523,7 +523,7 @@ tab1, tab2 = st.tabs([
 
 with tab1:
     if not df.empty:
-        tagged_count = len(df[df["Signals"] != "—"])
+        tagged_count = len(df[df["Signals"] != ""])
 
         col1, col2, col3, col4, col5 = st.columns(5)
         col1.metric("Total Trades Tracked", len(df))
@@ -539,7 +539,7 @@ with tab1:
 
         display_source = df
         if show_flags_only:
-            display_source = display_source[display_source["Signals"] != "—"]
+            display_source = display_source[display_source["Signals"] != ""]
 
         st.subheader("📋 Insider Transactions Database")
 
@@ -599,7 +599,7 @@ with tab1:
             st.write(f"**Selected:** {selected_row['ticker']} — {selected_row['insider_name']} ({str(selected_row['transaction_date'])[:10]})")
             col_a, col_b = st.columns(2)
             with col_a:
-                st.write(f"**Signals:** {selected_row['Signals']}")
+                st.write(f"**Signals:** {selected_row['Signals'] or 'none'}")
                 st.write(f"**Insiders buying in the 30 days to this date:** {selected_row['Insiders in 30d']}")
                 st.write(f"**60D Alpha:** {selected_row['60D Alpha']} | **180D Alpha:** {selected_row['180D Alpha']}")
             with col_b:
