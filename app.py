@@ -145,139 +145,39 @@ def calculate_trade_performance(ticker, benchmark_ticker, tx_date_str, shares):
         return NO_PERF
 
 
-def process_advanced_conviction_metrics(df):
-    """Institutional Conviction Score Architecture v2.2."""
+def add_signal_tags(df):
+    """Evidence-based signal tags (replaces the old 0-100 'Conviction Score').
+
+    Only two facts survived testing on our own data (see the "How this works" box):
+      * Cluster buy  - 2+ different insiders bought the same stock within 30 days
+                       (modestly better results than solo buys, small and uncertain edge)
+      * Mega-cap     - company worth over $10B at purchase (lagged its benchmark at 60 and 180 days)
+    Everything else (title, dollar size, size of position increase) showed no reliable effect,
+    so it is NOT scored. A dash means: no evidence-backed signal.
+    """
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
     df = df.sort_values(by="parsed_date", ascending=True).reset_index(drop=True)
 
-    flags = []
-    scores = []
-    explanations = []
-
-    for idx, row in df.iterrows():
-        current_date = row["parsed_date"]
-        ticker = row["ticker"]
-        title = str(row["insider_title"] or "").upper()
-
-        shares_bought = float(row["shares_bought"]) if pd.notnull(row["shares_bought"]) else 0.0
-        shares_following = float(row["shares_owned_following"]) if pd.notnull(row["shares_owned_following"]) else 0.0
-        est_val = float(row["est_value"]) if pd.notnull(row["est_value"]) else 0.0
-        market_cap = float(row["market_cap"]) if pd.notnull(row["market_cap"]) else 0.0
-        raw_30d = row.get("price_30d_change_pct")
-        price_30d = float(raw_30d) if pd.notnull(raw_30d) else None
-
-        prior_shares = shares_following - shares_bought
-        if prior_shares > 0 and shares_bought > 0:
-            position_increase_pct = (shares_bought / prior_shares) * 100.0
-        elif shares_bought > 0 and prior_shares <= 0:
-            position_increase_pct = 100.0
-        else:
-            position_increase_pct = 0.0
-
+    tags, n_insiders = [], []
+    for _, row in df.iterrows():
         window_df = df[
-            (df["ticker"] == ticker)
-            & (df["parsed_date"] >= current_date - pd.Timedelta(days=30))
-            & (df["parsed_date"] <= current_date)
+            (df["ticker"] == row["ticker"])
+            & (df["parsed_date"] >= row["parsed_date"] - pd.Timedelta(days=30))
+            & (df["parsed_date"] <= row["parsed_date"])
         ]
+        n = window_df["insider_name"].nunique()
+        n_insiders.append(n)
+        t = []
+        if n >= 2:
+            t.append(f"👥 Cluster buy ({n} insiders in 30d)")
+        mc = row.get("market_cap")
+        if pd.notnull(mc) and float(mc) > 10e9:
+            t.append("🏛️ Mega-cap (historically weaker)")
+        tags.append(" · ".join(t) if t else "—")
 
-        distinct_csuite_insiders = window_df[
-            window_df["insider_title"]
-            .astype(str)
-            .str.upper()
-            .str.contains("CEO|CFO|COO|CHIEF EXECUTIVE|CHIEF FINANCIAL|CHIEF OPERATING")
-        ]["insider_name"].nunique()
-
-        distinct_all_insiders = window_df["insider_name"].nunique()
-
-        is_tier1 = any(
-            t in title for t in ["CEO", "CFO", "COO", "CHIEF EXECUTIVE", "CHIEF FINANCIAL", "CHIEF OPERATING"]
-        )
-        is_tier2 = any(t in title for t in ["PRESIDENT", "VP", "VICE PRESIDENT"]) and not is_tier1
-        is_admin_or_other = any(t in title for t in ["ACCOUNTING", "SECRETARY", "COUNSEL", "SEE REMARKS"])
-
-        score = 10
-        breakdown = ["Base: 10"]
-
-        if 0 < market_cap < 50000000:
-            score -= 10
-            breakdown.append("Micro-cap penalty: -10")
-        elif market_cap >= 500000000:
-            score += 10
-            breakdown.append("Stability bonus: +10")
-
-        if is_tier1:
-            score += 20
-            breakdown.append("C-Suite role (CEO/CFO/COO): +20")
-        elif is_tier2:
-            score += 12
-            breakdown.append("Executive role: +12")
-        elif is_admin_or_other:
-            score += 2
-            breakdown.append("Admin/Support role: +2")
-        else:
-            score += 8
-            breakdown.append("Standard Director/Officer: +8")
-
-        if position_increase_pct >= 100.0:
-            score += 25
-            breakdown.append(f"Position doubled ({position_increase_pct:.1f}%): +25")
-        elif position_increase_pct >= 50.0:
-            score += 15
-            breakdown.append(f"Position increased 50%+ ({position_increase_pct:.1f}%): +15")
-        elif position_increase_pct >= 10.0:
-            score += 8
-            breakdown.append(f"Position increased 10%+ ({position_increase_pct:.1f}%): +8")
-
-        if est_val >= 500000:
-            score += 15
-            breakdown.append("Large $500k+ purchase: +15")
-        elif est_val >= 100000:
-            score += 8
-            breakdown.append("Substantial $100k+ purchase: +8")
-
-        if distinct_csuite_insiders >= 2:
-            score += 30
-            breakdown.append("C-Suite Cluster Consensus: +30")
-        elif distinct_all_insiders >= 3:
-            score += 20
-            breakdown.append("Multi-Insider Cluster (3+): +20")
-        elif distinct_all_insiders == 2:
-            score += 10
-            breakdown.append("Multi-Insider Buy (2): +10")
-
-        # Price-drift rules only apply when we actually have the prior-30-day price data.
-        if price_30d is None:
-            breakdown.append("30-day price trend unavailable: 0")
-        elif price_30d < -30.0:
-            score -= 25
-            breakdown.append(f"Deep drop value trap filter ({price_30d:.1f}%): -25")
-        elif price_30d < -15.0:
-            score -= 10
-            breakdown.append(f"Moderate drop filter ({price_30d:.1f}%): -10")
-        elif -10.0 <= price_30d <= 15.0:
-            score += 10
-            breakdown.append("Stable consolidation zone: +10")
-
-        final_score = min(max(score, 0), 100)
-        scores.append(final_score)
-        explanations.append(" | ".join(breakdown))
-
-        trade_emojis = []
-        if distinct_csuite_insiders >= 2 or distinct_all_insiders >= 3:
-            trade_emojis.append("🔥")
-        if is_tier1 and est_val >= 100000:
-            trade_emojis.append("⚡")
-        if position_increase_pct >= 25.0 and est_val >= 50000:
-            trade_emojis.append("🚀")
-
-        flags.append(" ".join(trade_emojis) if trade_emojis else "—")
-
-    df["Conviction Score"] = scores
-    df["High Conviction Flag"] = flags
-    df["Score Breakdown"] = explanations
-    return df.sort_values(by="parsed_date", ascending=False).reset_index(
-        drop=True
-    )
+    df["Signals"] = tags
+    df["Insiders in 30d"] = n_insiders
+    return df.sort_values(by="parsed_date", ascending=False).reset_index(drop=True)
 
 
 def fmt_pct(x):
@@ -287,7 +187,7 @@ def fmt_pct(x):
 
 
 def enrich_dataframe(df):
-    """Applies live YFinance performance calculations, conviction scoring, and formatting."""
+    """Applies live YFinance performance calculations, signal tags, and formatting."""
     if df.empty:
         return df
 
@@ -331,7 +231,7 @@ def enrich_dataframe(df):
     df["Benchmark Return (%)"] = pd.to_numeric([p[3] for p in perf], errors="coerce")
     df["Alpha Return (%)"] = pd.to_numeric([p[4] for p in perf], errors="coerce")
 
-    df = process_advanced_conviction_metrics(df)
+    df = add_signal_tags(df)
 
     def format_market_cap(x):
         if pd.notnull(x) and x > 0:
@@ -350,16 +250,6 @@ def enrich_dataframe(df):
         lambda x: f"${x:,.0f}" if pd.notnull(x) else "$0"
     )
 
-    def assign_tier_label(score):
-        if score >= 70:
-            return "⭐ Executive Consensus"
-        elif score >= 50:
-            return "🟢 High Conviction"
-        elif score >= 30:
-            return "🟡 Moderate"
-        return "⚪ Low"
-
-    df["Conviction Tier"] = df["Conviction Score"].apply(assign_tier_label)
 
     current_date = pd.Timestamp.now().normalize()
 
@@ -544,7 +434,7 @@ def filter_out_institutions(df, hide_flag):
 
 st.title("📊 Insider Transactions Dashboard")
 st.write(
-    "Market-wide tracking of high-conviction open-market executive purchases ($50,000+)."
+    "Market-wide tracking of open-market insider purchases ($50,000+), with track records by buyer."
 )
 
 with st.expander("ℹ️ How this works & its limits"):
@@ -566,6 +456,12 @@ benchmark chosen by company size at purchase (small = IWM, mid = IJH, large = SP
 **3 matured episodes**: Strong (average alpha +5% or more), Medium (-2% to +5%), Poor (below -2%).
 Stocks that were delisted or acquired have no price data. These are counted in the "No Price Data" column,
 and a ⚠️ next to a rating means over 20% of that buyer's episodes could not be scored.
+
+**Signal tags (no score).** We tested every idea we could (insider title, dollar size, position increase,
+company size, sector, cluster buying, prior record) against actual results. Almost nothing predicted outcomes
+reliably, so we do not give a score. Only two tags survive: **Cluster buy** and **Mega-cap** (companies over $10B
+lagged their benchmark). A dash means no evidence-backed signal. The data covers about 10 months and one market
+regime, so even these tags are modest and uncertain. A buyer's own track record is shown on the second tab.
 
 **Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
 so the newest rows are the least verified.
@@ -596,24 +492,17 @@ df_feed_raw = load_filtered_feed(selected_year, selected_month, max_rows)
 df = filter_out_institutions(df_feed_raw, hide_institutions)
 
 show_flags_only = st.sidebar.checkbox(
-    "Show High Conviction Signals Only", value=False
-)
-min_score = st.sidebar.slider(
-    "Minimum Conviction Score",
-    min_value=10,
-    max_value=90,
-    value=10,
-    step=5,
+    "Show only rows with a signal tag", value=False
 )
 
 st.sidebar.markdown("---")
-st.sidebar.markdown("### 📖 Signal & Tier Legend")
+st.sidebar.markdown("### 📖 Signal Tags")
 st.sidebar.markdown("""
-- **⭐ Executive Consensus (70+)**: Top-tier cluster buying & skin-in-the-game.
-- **🟢 High Conviction (50-69)**: Strong standalone executive purchase.
-- **🔥** **Cluster Consensus** (2+ distinct C-Suite/execs buying within 30 days)
-- **⚡** **Operational Leadership** (CEO, CFO, or COO purchase >= $100k)
-- **🚀** **Skin-in-the-Game** (>= 25% personal position expansion, >= $50k)
+- **👥 Cluster buy**: 2+ different insiders bought the same stock within 30 days.
+- **🏛️ Mega-cap**: company over $10B; historically lagged its benchmark.
+- **—** : no evidence-backed signal. Most purchases have none, and that is intentional.
+
+Tags come from tests on this site's own data. They describe what happened historically; they are not predictions.
 """)
 
 if not df.empty:
@@ -634,15 +523,12 @@ tab1, tab2 = st.tabs([
 
 with tab1:
     if not df.empty:
-        high_alert_count = len(df[df["High Conviction Flag"] != "—"])
+        tagged_count = len(df[df["Signals"] != "—"])
 
         col1, col2, col3, col4, col5 = st.columns(5)
         col1.metric("Total Trades Tracked", len(df))
-        col2.metric("🔥 High Conviction Signals", high_alert_count)
-        col3.metric(
-            "Avg Conviction Score",
-            f"{int(df['Conviction Score'].mean())}/100",
-        )
+        col2.metric("Rows with a signal tag", tagged_count)
+        col3.metric("Distinct tickers", df["ticker"].nunique())
         col4.metric("Unique Insiders", df["insider_name"].nunique())
         col5.metric(
             "Total Dollar Volume",
@@ -651,19 +537,15 @@ with tab1:
 
         st.markdown("---")
 
-        display_source = df[df["Conviction Score"] >= min_score]
+        display_source = df
         if show_flags_only:
-            display_source = display_source[
-                display_source["High Conviction Flag"] != "—"
-            ]
+            display_source = display_source[display_source["Signals"] != "—"]
 
         st.subheader("📋 Insider Transactions Database")
 
         display_df = display_source[[
             "transaction_date",
-            "Conviction Score",
-            "Conviction Tier",
-            "High Conviction Flag",
+            "Signals",
             "ticker",
             "sector",
             "insider_name",
@@ -683,8 +565,6 @@ with tab1:
 
         display_df.columns = [
             "Transaction Date",
-            "Score",
-            "Tier",
             "Signals",
             "Ticker",
             "Sector",
@@ -713,26 +593,21 @@ with tab1:
 
         selected_indices = event.get("selection", {}).get("rows", [])
 
-        st.markdown("### 🔍 Inspect Score Breakdown")
+        st.markdown("### 🔍 Inspect a Trade")
         if len(selected_indices) > 0:
-            row_idx = selected_indices[0]
-            selected_row = display_source.iloc[row_idx]
-
-            st.write(f"**Selected:** {selected_row['ticker']} — {selected_row['insider_name']} ({str(selected_row['transaction_date'])[:10]} | Score: {selected_row['Conviction Score']})")
-
-            col_a, col_b = st.columns([1, 2])
+            selected_row = display_source.iloc[selected_indices[0]]
+            st.write(f"**Selected:** {selected_row['ticker']} — {selected_row['insider_name']} ({str(selected_row['transaction_date'])[:10]})")
+            col_a, col_b = st.columns(2)
             with col_a:
-                st.metric("Conviction Score", f"{selected_row['Conviction Score']} / 100")
-                st.write(f"**Tier:** {selected_row['Conviction Tier']}")
-                st.write(f"**Signals:** {selected_row['High Conviction Flag']}")
+                st.write(f"**Signals:** {selected_row['Signals']}")
+                st.write(f"**Insiders buying in the 30 days to this date:** {selected_row['Insiders in 30d']}")
                 st.write(f"**60D Alpha:** {selected_row['60D Alpha']} | **180D Alpha:** {selected_row['180D Alpha']}")
             with col_b:
-                st.markdown("**Scoring Audit Trail:**")
-                components = selected_row["Score Breakdown"].split(" | ")
-                for comp in components:
-                    st.markdown(f"- {comp}")
+                p30 = selected_row.get("price_30d_change_pct")
+                st.write("**Stock move in the 30 days before the purchase:** " + (fmt_pct(p30) if pd.notnull(p30) else "N/A"))
+                st.caption("Shown for information only. It is not used in any score.")
         else:
-            st.info("👆 Click any row in the table above to inspect its exact scoring breakdown and audit trail.")
+            st.info("👆 Click any row in the table above to see its details.")
     else:
         st.warning("No transactions found for the selected filters.")
 
@@ -851,11 +726,11 @@ with tab2:
             enriched_buyer_df = enrich_dataframe(raw_buyer_df).sort_values(by="parsed_date", ascending=False)
 
             purchaser_trades = enriched_buyer_df[[
-                "transaction_date", "ticker", "Conviction Score", "Conviction Tier",
+                "transaction_date", "ticker", "Signals",
                 "Shares Bought", "Est. Value ($)", "Total Return", "Alpha Return", "60D Alpha", "180D Alpha"
             ]]
             purchaser_trades.columns = [
-                "Transaction Date", "Ticker", "Score", "Tier",
+                "Transaction Date", "Ticker", "Signals",
                 "Shares Bought", "Est. Value ($)", "Current Return", "Current Alpha", "60D Alpha", "180D Alpha"
             ]
             st.dataframe(purchaser_trades, use_container_width=True)
