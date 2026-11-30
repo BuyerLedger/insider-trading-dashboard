@@ -146,34 +146,16 @@ def calculate_trade_performance(ticker, benchmark_ticker, tx_date_str, shares):
 
 
 def add_signal_tags(df):
-    """Evidence-based signal tags (replaces the old 0-100 'Conviction Score').
+    """Experimental signal tags, read from the frozen signal_log table (rules v1, fixed 2026-11-30).
 
-    Tested on ~9,500 buying episodes (Jan 2024 - Nov 2026). Only one finding held up in every period:
-      * Mega-cap - company worth over $10B at purchase (lagged its benchmark at 60 and 180 days)
-    Cluster buying looked helpful on a smaller sample but showed no edge on the full data, so it is
-    NOT tagged. Title, dollar size and position increase showed no reliable effect either.
-    Blank means: no evidence-backed signal.
+    The tags are computed nightly by signal_tags.py and never changed afterwards, so the track record of
+    each tag can be checked honestly (see the signal_scorecard view). Blank = no tag.
     """
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
-    df = df.sort_values(by="parsed_date", ascending=True).reset_index(drop=True)
-
-    tags, n_insiders = [], []
-    for _, row in df.iterrows():
-        window_df = df[
-            (df["ticker"] == row["ticker"])
-            & (df["parsed_date"] >= row["parsed_date"] - pd.Timedelta(days=30))
-            & (df["parsed_date"] <= row["parsed_date"])
-        ]
-        n = window_df["insider_name"].nunique()
-        n_insiders.append(n)
-        t = []
-        mc = row.get("market_cap")
-        if pd.notnull(mc) and float(mc) > 10e9:
-            t.append("🏛️ Mega-cap (historically weaker)")
-        tags.append(" · ".join(t))
-
-    df["Signals"] = tags
-    df["Insiders in 30d"] = n_insiders
+    if "sig_tags" in df.columns:
+        df["Signals"] = df["sig_tags"].fillna("")
+    else:
+        df["Signals"] = ""
     return df.sort_values(by="parsed_date", ascending=False).reset_index(drop=True)
 
 
@@ -202,6 +184,13 @@ def enrich_dataframe(df):
         "return_180d_pct": "first",
         "bench_return_60d_pct": "first",
         "bench_return_180d_pct": "first",
+        "sig_tags": "first",
+        "sig_mom30": "first",
+        "sig_mom90": "first",
+        "sig_pct_company": "first",
+        "sig_prior_n": "first",
+        "sig_prior_mean": "first",
+        "sig_oos": "first",
     }
     active_agg = {k: v for k, v in agg_rules.items() if k in df.columns}
     df = df.groupby(group_cols, as_index=False).agg(active_agg)
@@ -301,10 +290,13 @@ def enrich_dataframe(df):
     return df
 
 
-FEED_COLUMNS = """transaction_date, ticker, sector, insider_name, insider_title,
-                   shares_bought, shares_owned_following, est_value,
-                   market_cap, market_cap_category, benchmark_ticker,
-                   return_60d_pct, return_180d_pct, bench_return_60d_pct, bench_return_180d_pct"""
+FEED_COLUMNS = """v.transaction_date, v.ticker, v.sector, v.insider_name, v.insider_title,
+                   v.shares_bought, v.shares_owned_following, v.est_value,
+                   v.market_cap, v.market_cap_category, v.benchmark_ticker,
+                   v.return_60d_pct, v.return_180d_pct, v.bench_return_60d_pct, v.bench_return_180d_pct,
+                   s.tags AS sig_tags, s.mom_30d_pct AS sig_mom30, s.mom_90d_pct AS sig_mom90,
+                   s.pct_of_company AS sig_pct_company, s.prior_n AS sig_prior_n,
+                   s.prior_mean AS sig_prior_mean, s.out_of_sample AS sig_oos"""
 
 
 @st.cache_data(ttl=600)
@@ -315,9 +307,9 @@ def load_filtered_feed(selected_year, selected_month, max_rows):
         params = []
         # transaction_date is a DATE in the view, so use EXTRACT (text functions like LEFT fail on dates).
         if selected_year == "Older":
-            where_clauses.append("EXTRACT(YEAR FROM transaction_date::date) < 2024")
+            where_clauses.append("EXTRACT(YEAR FROM v.transaction_date::date) < 2024")
         elif selected_year != "All Years":
-            where_clauses.append("EXTRACT(YEAR FROM transaction_date::date) = %s")
+            where_clauses.append("EXTRACT(YEAR FROM v.transaction_date::date) = %s")
             params.append(int(selected_year))
 
         months_list = [
@@ -326,7 +318,7 @@ def load_filtered_feed(selected_year, selected_month, max_rows):
         ]
         if selected_month != "All Months":
             month_idx = months_list.index(selected_month)
-            where_clauses.append("EXTRACT(MONTH FROM transaction_date::date) = %s")
+            where_clauses.append("EXTRACT(MONTH FROM v.transaction_date::date) = %s")
             params.append(int(month_idx))
 
         where_sql = "WHERE " + " AND ".join(where_clauses) if where_clauses else ""
@@ -334,9 +326,10 @@ def load_filtered_feed(selected_year, selected_month, max_rows):
 
         query = f"""
             SELECT {FEED_COLUMNS}
-            FROM {SOURCE_VIEW}
+            FROM {SOURCE_VIEW} v
+            LEFT JOIN signal_log s ON s.id = v.id
             {where_sql}
-            ORDER BY transaction_date DESC
+            ORDER BY v.transaction_date DESC
             LIMIT %s;
         """
         df = pd.read_sql(query, conn, params=params)
@@ -354,10 +347,14 @@ def load_full_history_for_directory(limit_rows=60000):
         # Each row is attributed to a BUYER (a person plus the funds/firms filing with them),
         # built by build_buyer_groups.py + link_buyers.sql. Rows with no buyer yet fall back to the name.
         query = f"""
-            SELECT v.*, t.buyer_id, b.display_name AS buyer_name, b.member_names
+            SELECT v.*, t.buyer_id, b.display_name AS buyer_name, b.member_names,
+                   s.tags AS sig_tags, s.mom_30d_pct AS sig_mom30, s.mom_90d_pct AS sig_mom90,
+                   s.pct_of_company AS sig_pct_company, s.prior_n AS sig_prior_n,
+                   s.prior_mean AS sig_prior_mean, s.out_of_sample AS sig_oos
             FROM {SOURCE_VIEW} v
             LEFT JOIN insider_trades t ON t.id = v.id
             LEFT JOIN buyers b ON b.buyer_id = t.buyer_id
+            LEFT JOIN signal_log s ON s.id = v.id
             ORDER BY v.transaction_date DESC
             LIMIT %s;
         """
@@ -389,6 +386,13 @@ def load_full_history_for_directory(limit_rows=60000):
         "return_180d_pct": "first",
         "bench_return_60d_pct": "first",
         "bench_return_180d_pct": "first",
+        "sig_tags": "first",
+        "sig_mom30": "first",
+        "sig_mom90": "first",
+        "sig_pct_company": "first",
+        "sig_prior_n": "first",
+        "sig_prior_mean": "first",
+        "sig_oos": "first",
     })
 
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
@@ -454,12 +458,13 @@ benchmark chosen by company size at purchase (small = IWM, mid = IJH, large = SP
 Stocks that were delisted or acquired have no price data. These are counted in the "No Price Data" column,
 and a ⚠️ next to a rating means over 20% of that buyer's episodes could not be scored.
 
-**Signal tags (no score).** We tested every idea we could (insider title, dollar size, position increase,
-company size, sector, cluster buying, prior record) against actual results. Almost nothing predicted outcomes
-reliably, so we do not give a score. Only one tag survives: **Mega-cap** (companies over $10B lagged their benchmark in every period we
-tested). Cluster buying looked helpful on a smaller sample but not on the full data, so it is not tagged.
-A blank means no evidence-backed signal. The data covers about 10 months and one market
-regime, so even these tags are modest and uncertain. A buyer's own track record is shown on the second tab.
+**Signal tags (experimental, no score).** We tested every idea we could (insider title, dollar size, position
+increase, company size, sector, cluster buying, momentum, buyer record) against actual results. Most predicted nothing,
+so there is no score. Four weak patterns showed up in more than one year: stocks that were **already rising**,
+**meaningful-size** purchases (not tiny ones), buyers with a **proven record**, and **mega-caps** (which lag).
+We tested about 45 ideas, so some of this may be chance. The rules were **frozen on 2026-11-30** and every purchase is
+logged with its tags at the time, so we can show how they really perform. The typical insider purchase lagged its
+benchmark; the averages are pulled up by a few big winners. A blank means no tag.
 
 **Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
 so the newest rows are the least verified.
@@ -494,12 +499,16 @@ show_flags_only = st.sidebar.checkbox(
 )
 
 st.sidebar.markdown("---")
-st.sidebar.markdown("### 📖 Signal Tags")
+st.sidebar.markdown("### 🧪 Signal Tags (experimental)")
 st.sidebar.markdown("""
+- **💪 Buying into strength**: stock was up 30%+ in the prior 90 days, or 10%+ in the prior 30.
+- **🏆 Proven buyer record**: this buyer's 2+ earlier matured episodes averaged +5% alpha or better.
+- **📏 Meaningful size**: purchase is at least 0.02% of the company's market value.
 - **🏛️ Mega-cap**: company over $10B; historically lagged its benchmark.
-- **Blank**: no evidence-backed signal. Most purchases have none, and that is intentional.
+- **Blank**: no tag. Most purchases have none.
 
-Tags come from tests on this site's own data. They describe what happened historically; they are not predictions.
+These rules were found on past data and then **frozen on 2026-11-30**. Purchases from 2026-10-01 on are a
+true out-of-sample test. The effects are small and may not hold. Not predictions.
 """)
 
 if not df.empty:
@@ -562,7 +571,7 @@ with tab1:
 
         display_df.columns = [
             "Transaction Date",
-            "Signals",
+            "🧪 Signals (experimental)",
             "Ticker",
             "Sector",
             "Insider Name",
@@ -597,12 +606,18 @@ with tab1:
             col_a, col_b = st.columns(2)
             with col_a:
                 st.write(f"**Signals:** {selected_row['Signals'] or 'none'}")
-                st.write(f"**Insiders buying in the 30 days to this date:** {selected_row['Insiders in 30d']}")
                 st.write(f"**60D Alpha:** {selected_row['60D Alpha']} | **180D Alpha:** {selected_row['180D Alpha']}")
+                if pd.notnull(selected_row.get("sig_oos")):
+                    st.caption("Out-of-sample (the rules were frozen before this trade's result existed)." if bool(selected_row["sig_oos"]) else "In-sample (the rules were found using data like this).")
             with col_b:
-                p30 = selected_row.get("price_30d_change_pct")
-                st.write("**Stock move in the 30 days before the purchase:** " + (fmt_pct(p30) if pd.notnull(p30) else "N/A"))
-                st.caption("Shown for information only. It is not used in any score.")
+                def _p(v):
+                    return fmt_pct(v) if pd.notnull(v) else "N/A"
+                st.write("**Stock move in the 90 days before the purchase:** " + _p(selected_row.get("sig_mom90")))
+                st.write("**Stock move in the 30 days before the purchase:** " + _p(selected_row.get("sig_mom30")))
+                pc = selected_row.get("sig_pct_company")
+                st.write("**Purchase as % of the company's value:** " + (f"{float(pc):.3f}%" if pd.notnull(pc) else "N/A"))
+                pn, pm = selected_row.get("sig_prior_n"), selected_row.get("sig_prior_mean")
+                st.write("**Buyer's earlier record:** " + (f"{int(pn)} earlier matured episodes, avg 60D alpha {fmt_pct(pm)}" if pd.notnull(pn) and int(pn) > 0 and pd.notnull(pm) else "no earlier matured episodes"))
         else:
             st.info("👆 Click any row in the table above to see its details.")
     else:
@@ -727,7 +742,7 @@ with tab2:
                 "Shares Bought", "Est. Value ($)", "Total Return", "Alpha Return", "60D Alpha", "180D Alpha"
             ]]
             purchaser_trades.columns = [
-                "Transaction Date", "Ticker", "Signals",
+                "Transaction Date", "Ticker", "🧪 Signals (experimental)",
                 "Shares Bought", "Est. Value ($)", "Current Return", "Current Alpha", "60D Alpha", "180D Alpha"
             ]
             st.dataframe(purchaser_trades, use_container_width=True)
