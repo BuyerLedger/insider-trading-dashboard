@@ -654,6 +654,8 @@ once we add a data source that keeps those stocks. A blank means no tag.
 
 **Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
 so the newest rows are the least verified.
+About 1 in 20 purchases is filed more than 5 days after the trade, and about 1 in 60 more than 30 days after.
+Results are measured from the trade date, so for those late filings part of the move happened before the public could see it.
 
 *This is research information, not investment advice. Past results do not predict future returns.*
 """)
