@@ -647,8 +647,10 @@ so there is no score. Four weak patterns showed up in more than one year: stocks
 **meaningful-size** purchases (not tiny ones), buyers with a **good track record**, and **mega-caps** (which lag).
 We tested about 45 ideas, so some of this may be chance. In particular, a buyer's past record is only a weak hint about
 their next purchase: when we count each buying spree once, the difference is small and not reliable. The rules were **frozen on 2026-11-30** and every purchase is
-logged with its tags at the time, so we can show how they really perform. The typical insider purchase lagged its
-benchmark; the averages are pulled up by a few big winners. A blank means no tag.
+logged with its tags at the time, so we can show how they really perform. Among purchases we could score, the typical
+one did not beat its benchmark, and the averages are pulled up by a few big winners. About 1 in 9 purchases
+cannot be scored (companies later acquired or delisted have no price history), so that statement may change
+once we add a data source that keeps those stocks. A blank means no tag.
 
 **Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
 so the newest rows are the least verified.
@@ -777,7 +779,8 @@ with tab1:
             use_container_width=True,
             on_select="rerun",
             selection_mode="single-row",
-            key="insider_table_selection"
+            key="insider_table_selection",
+            column_config={"🧪 Signals (experimental)": st.column_config.TextColumn(width="large")},
         )
 
         selected_indices = event.get("selection", {}).get("rows", [])
