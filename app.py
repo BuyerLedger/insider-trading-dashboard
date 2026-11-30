@@ -145,6 +145,183 @@ def calculate_trade_performance(ticker, benchmark_ticker, tx_date_str, shares):
         return NO_PERF
 
 
+TAG_INFO = {
+    "strength": {
+        "icon": "💪", "name": "Buying into strength",
+        "rule": "The stock was up more than 30% in the 90 days before the purchase, or more than 10% in the 30 days before.",
+        "short_rule": "Stock was up 30%+ in the prior 90 days, or 10%+ in the prior 30.",
+        "phrase": "Purchases made after the stock was already rising",
+        "read": "A higher average, but the typical purchase did no better than the rest. It marks purchases with more big winners, not better odds.",
+    },
+    "record": {
+        "icon": "🏆", "name": "Proven buyer record",
+        "rule": "This buyer has at least 2 earlier buying episodes with a 60-day result, and they averaged +5 points of alpha or better.",
+        "short_rule": "Buyer's 2+ earlier matured episodes averaged +5 alpha or better.",
+        "phrase": "Purchases by buyers with a proven record",
+        "read": "The best-supported tag. It was not driven by a few famous buyers (it spans 200+ buyers). The edge is still modest, and it is unproven until the out-of-sample results arrive.",
+    },
+    "size": {
+        "icon": "📏", "name": "Meaningful size",
+        "rule": "The purchase is at least 0.02% of the company's market value.",
+        "short_rule": "Purchase is at least 0.02% of the company's market value.",
+        "phrase": "Purchases of at least 0.02% of the company's market value",
+        "read": "This applies to more than half of all purchases, so it does not separate winners from losers. We keep recording it, but we do not show it on rows.",
+    },
+    "mega": {
+        "icon": "🏛️", "name": "Mega-cap",
+        "rule": "The company was worth more than $10 billion at the time of purchase.",
+        "short_rule": "Company worth more than $10 billion.",
+        "phrase": "Purchases in companies worth over $10 billion",
+        "read": "Mega-caps produced fewer big winners, but the typical mega-cap purchase did about as well as any other. The average is lower, the typical result is not.",
+    },
+}
+SCORECARD_KEY = {"strength": "strength", "record": "proven record", "size": "meaningful size", "mega": "mega-cap"}
+
+
+def display_tags(raw):
+    """Tags as shown on the page: 📏 is recorded but not shown (too common to mean anything); mega-cap reworded."""
+    parts = [p.strip() for p in str(raw or "").split("·") if p.strip()]
+    out = []
+    for p in parts:
+        if p.startswith("📏"):
+            continue
+        if p.startswith("🏛️"):
+            p = "🏛️ Mega-cap (fewer big winners)"
+        out.append(p)
+    return " · ".join(out)
+
+
+@st.cache_data(ttl=600)
+def load_tag_evidence():
+    """How each tag has performed (signal_scorecard view) plus the date range of the data."""
+    conn = get_db_connection()
+    try:
+        ev = pd.read_sql("SELECT * FROM signal_scorecard", conn)
+        rng = pd.read_sql("SELECT MIN(transaction_date) AS lo, MAX(transaction_date) AS hi FROM " + SOURCE_VIEW, conn)
+    except Exception:
+        return pd.DataFrame(), None, None
+    finally:
+        conn.close()
+    return ev, rng["lo"].iloc[0], rng["hi"].iloc[0]
+
+
+COLORS = {  # border colour, translucent background (readable in light and dark mode)
+    "green": ("#2ea043", "rgba(46,160,67,0.16)"),
+    "red": ("#da3633", "rgba(218,54,51,0.16)"),
+    "blue": ("#1f6feb", "rgba(31,111,235,0.16)"),
+    "amber": ("#d29922", "rgba(210,153,34,0.18)"),
+    "gray": ("#8b949e", "rgba(139,148,158,0.16)"),
+}
+
+
+def tag_headline(key, ev):
+    """Plain-words verdict for a tag, computed from the live scorecard. Returns None if there is no data."""
+    if ev is None or ev.empty or "n_purchases" not in ev.columns:
+        return None
+    t = ev[(ev["tag"] == SCORECARD_KEY[key]) & (~ev["out_of_sample"])]
+    al = ev[(ev["tag"] == "all purchases") & (~ev["out_of_sample"])]
+    if t.empty or al.empty:
+        return None
+    t, al = t.iloc[0], al.iloc[0]
+    total, flagged = int(al["n_purchases"]), int(t["n_purchases"])
+    if total == 0:
+        return None
+    share = flagged / total
+    if pd.isnull(t["hit_pct_60d"]) or int(t["n_60d"]) < 100:
+        color, label = "amber", "Not enough results yet"
+        return dict(color=color, label=label, share=share,
+                    short=f"{share:.0%} of purchases · too few 60-day results to judge",
+                    long=f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases, but there are too few 60-day results to judge them.")
+    hit, hit_a = float(t["hit_pct_60d"]), float(al["hit_pct_60d"])
+    med, med_a = float(t["median_a60"]), float(al["median_a60"])
+    mean, mean_a = float(t["mean_a60"]), float(al["mean_a60"])
+    better = (hit - hit_a >= 2.0) and (med - med_a >= 0.5)
+    worse = (hit - hit_a <= -2.0) and (med - med_a <= -0.5)
+    if better and mean - mean_a <= -2.0:
+        color, label = "amber", "Better typical result, but fewer big winners"
+    elif better:
+        color, label = "green", "Better typical result"
+    elif worse:
+        color, label = "red", "Worse typical result"
+    elif mean - mean_a >= 2.0:
+        color, label = "blue", "Bigger winners, same typical result"
+    elif mean - mean_a <= -2.0:
+        color, label = "amber", "Fewer big winners, same typical result"
+    else:
+        color, label = "gray", "About the same as all purchases"
+    short = f"{share:.0%} of purchases · {hit:.0f}% beat benchmark at 60 days (all: {hit_a:.0f}%) · typical {med:+.1f} (all: {med_a:+.1f})"
+    long = (f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases. At 60 days, {hit:.0f}% beat their benchmark "
+            f"(all purchases: {hit_a:.0f}%), the typical result was {med:+.1f} points (all: {med_a:+.1f}) and the average was {mean:+.1f} (all: {mean_a:+.1f}).")
+    if not pd.isnull(t["hit_pct_180d"]) and int(t["n_180d"]) >= 100:
+        long += (f" At 180 days, {float(t['hit_pct_180d']):.0f}% beat their benchmark (all: {float(al['hit_pct_180d']):.0f}%) "
+                 f"and the typical result was {float(t['median_a180']):+.1f} (all: {float(al['median_a180']):+.1f}).")
+    return dict(color=color, label=label, share=share, short=short, long=long)
+
+
+def tag_box_html(key, ev, compact=False):
+    """Coloured box with the tag, its rule and what our data says. One line of HTML (no newlines)."""
+    info = TAG_INFO[key]
+    h = tag_headline(key, ev)
+    border, bg = COLORS[h["color"] if h else "gray"]
+    label = h["label"] if h else "Evidence not available yet"
+    body = (h["short"] if compact else h["long"]) if h else ""
+    rule = info["short_rule"] if compact else info["rule"]
+    extra = " (recorded, not shown on rows)" if key == "size" and compact else ""
+    return (f'<div style="border-left:5px solid {border};background:{bg};padding:8px 12px;margin:8px 0;border-radius:6px;">'
+            f'<div style="font-weight:700;">{info["icon"]} {info["name"]}{extra}</div>'
+            f'<div style="font-size:0.85em;opacity:0.85;margin:2px 0 4px 0;">{rule}</div>'
+            f'<div style="display:inline-block;background:{border};color:#fff;border-radius:10px;padding:1px 9px;font-size:0.8em;font-weight:600;">{label}</div>'
+            f'<div style="font-size:0.85em;margin-top:5px;">{body}</div></div>')
+
+
+def render_tag_evidence(key, ev, lo, hi):
+    """The data behind one tag, in plain words. Numbers update from the database."""
+    info = TAG_INFO[key]
+    st.markdown(tag_box_html(key, ev), unsafe_allow_html=True)
+    if ev is None or ev.empty:
+        st.info("The evidence table is not available yet.")
+        st.markdown(f"**Our read:** {info['read']}")
+        return
+
+    def pick(tag, oos):
+        r = ev[(ev["tag"] == tag) & (ev["out_of_sample"] == oos)]
+        return r.iloc[0] if len(r) else None
+
+    def num(v, nd=1, signed=False):
+        if v is None or pd.isnull(v):
+            return "n/a"
+        return f"{float(v):+.{nd}f}" if signed else f"{float(v):,.{nd}f}"
+
+    t_in, a_in = pick(SCORECARD_KEY[key], False), pick("all purchases", False)
+    t_out = pick(SCORECARD_KEY[key], True)
+    if t_in is None or a_in is None:
+        st.markdown(f"**Our read:** {info['read']}")
+        return
+    total = int(a_in.get("n_purchases") or 0)
+    flagged = int(t_in.get("n_purchases") or 0)
+    span = ""
+    if lo is not None and hi is not None:
+        span = f" ({pd.to_datetime(lo):%b %Y} to {pd.to_datetime(hi):%b %Y})"
+    share = f"{flagged / total:.0%}" if total else "n/a"
+    st.markdown(f"**Flagged:** {flagged:,} of {total:,} purchases{span}, or {share}.")
+    rows = pd.DataFrame({
+        "": ["Won vs benchmark", "Typical result (median alpha)", "Average alpha", "Purchases with a result"],
+        "60 days, tagged": [f"{num(t_in['hit_pct_60d'])}%", num(t_in["median_a60"], 1, True), num(t_in["mean_a60"], 1, True), f"{int(t_in['n_60d']):,}"],
+        "60 days, all purchases": [f"{num(a_in['hit_pct_60d'])}%", num(a_in["median_a60"], 1, True), num(a_in["mean_a60"], 1, True), f"{int(a_in['n_60d']):,}"],
+        "180 days, tagged": [f"{num(t_in['hit_pct_180d'])}%", num(t_in["median_a180"], 1, True), num(t_in["mean_a180"], 1, True), f"{int(t_in['n_180d']):,}"],
+        "180 days, all purchases": [f"{num(a_in['hit_pct_180d'])}%", num(a_in["median_a180"], 1, True), num(a_in["mean_a180"], 1, True), f"{int(a_in['n_180d']):,}"],
+    })
+    st.dataframe(rows, hide_index=True, use_container_width=True)
+    st.markdown(f"**Our read (as of 2026-11-30):** {info['read']}")
+    n_out = int(t_out["n_purchases"]) if t_out is not None else 0
+    n_out60 = int(t_out["n_60d"]) if t_out is not None else 0
+    if n_out60 > 0:
+        st.markdown(f"**Out-of-sample test** (purchases from Oct 1, 2026, after the rules were frozen): {n_out:,} flagged, {n_out60:,} with a 60-day result. Typical result {num(t_out['median_a60'], 1, True)}, {num(t_out['hit_pct_60d'])}% won.")
+    else:
+        st.markdown(f"**Out-of-sample test** (purchases from Oct 1, 2026, after the rules were frozen): {n_out:,} flagged so far, none with a 60-day result yet. The first arrive around February 2027.")
+    st.caption("These figures come from the same data we used to find the rules, so they flatter the tags. The out-of-sample test above is the honest one. Alpha = the stock's return minus its benchmark's.")
+
+
 def add_signal_tags(df):
     """Experimental signal tags, read from the frozen signal_log table (rules v1, fixed 2026-11-30).
 
@@ -153,7 +330,7 @@ def add_signal_tags(df):
     """
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
     if "sig_tags" in df.columns:
-        df["Signals"] = df["sig_tags"].fillna("")
+        df["Signals"] = df["sig_tags"].fillna("").apply(display_tags)
     else:
         df["Signals"] = ""
     return df.sort_values(by="parsed_date", ascending=False).reset_index(drop=True)
@@ -500,15 +677,14 @@ show_flags_only = st.sidebar.checkbox(
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("### 🧪 Signal Tags (experimental)")
+_ev_df, _ev_lo, _ev_hi = load_tag_evidence()
+for _k in ("record", "strength", "mega", "size"):
+    st.sidebar.markdown(tag_box_html(_k, _ev_df, compact=True), unsafe_allow_html=True)
 st.sidebar.markdown("""
-- **💪 Buying into strength**: stock was up 30%+ in the prior 90 days, or 10%+ in the prior 30.
-- **🏆 Proven buyer record**: this buyer's 2+ earlier matured episodes averaged +5% alpha or better.
-- **📏 Meaningful size**: purchase is at least 0.02% of the company's market value.
-- **🏛️ Mega-cap**: company over $10B; historically lagged its benchmark.
-- **Blank**: no tag. Most purchases have none.
+**Blank** = no tag. Most purchases have none. Click a tag under the table for the full data.
 
-These rules were found on past data and then **frozen on 2026-11-30**. Purchases from 2026-10-01 on are a
-true out-of-sample test. The effects are small and may not hold. Not predictions.
+Colours compare each tag with all purchases, on past data. Rules were found on that data and **frozen on 2026-11-30**;
+purchases from 2026-10-01 on are a true out-of-sample test. Effects are small and may not hold. Not predictions.
 """)
 
 if not df.empty:
@@ -618,8 +794,21 @@ with tab1:
                 st.write("**Purchase as % of the company's value:** " + (f"{float(pc):.3f}%" if pd.notnull(pc) else "N/A"))
                 pn, pm = selected_row.get("sig_prior_n"), selected_row.get("sig_prior_mean")
                 st.write("**Buyer's earlier record:** " + (f"{int(pn)} earlier matured episodes, avg 60D alpha {fmt_pct(pm)}" if pd.notnull(pn) and int(pn) > 0 and pd.notnull(pm) else "no earlier matured episodes"))
+            ev_df, ev_lo, ev_hi = load_tag_evidence()
+            shown = [k for k in ("strength", "record", "mega") if TAG_INFO[k]["icon"] in str(selected_row["Signals"])]
+            for k in shown:
+                with st.expander(f"{TAG_INFO[k]['icon']} Why this trade is tagged: {TAG_INFO[k]['name']}"):
+                    render_tag_evidence(k, ev_df, ev_lo, ev_hi)
         else:
             st.info("👆 Click any row in the table above to see its details.")
+
+        st.markdown("---")
+        st.subheader("🧪 The tags and the data behind them")
+        st.caption("Click a tag to see what it means and how those purchases actually did. Numbers update automatically.")
+        ev_df, ev_lo, ev_hi = load_tag_evidence()
+        for k in ("record", "strength", "mega", "size"):
+            with st.expander(f"{TAG_INFO[k]['icon']} {TAG_INFO[k]['name']}" + ("  (recorded, not shown on rows)" if k == "size" else "")):
+                render_tag_evidence(k, ev_df, ev_lo, ev_hi)
     else:
         st.warning("No transactions found for the selected filters.")
 
