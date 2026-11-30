@@ -62,7 +62,7 @@ def compute_signals(df):
         if r.f_strength: t.append("💪 Buying into strength")
         if r.f_record:   t.append("🏆 Proven buyer record")
         if r.f_size:     t.append("📏 Meaningful size")
-        if r.f_mega:     t.append("🏛️ Mega-cap (historically weaker)")
+        if r.f_mega:     t.append("🏛️ Mega-cap (fewer big winners)")
         return " · ".join(t)
     d["tags"] = [tag(r) for r in d.itertuples()]
     return d
