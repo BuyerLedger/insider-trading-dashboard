@@ -148,12 +148,11 @@ def calculate_trade_performance(ticker, benchmark_ticker, tx_date_str, shares):
 def add_signal_tags(df):
     """Evidence-based signal tags (replaces the old 0-100 'Conviction Score').
 
-    Only two facts survived testing on our own data (see the "How this works" box):
-      * Cluster buy  - 2+ different insiders bought the same stock within 30 days
-                       (modestly better results than solo buys, small and uncertain edge)
-      * Mega-cap     - company worth over $10B at purchase (lagged its benchmark at 60 and 180 days)
-    Everything else (title, dollar size, size of position increase) showed no reliable effect,
-    so it is NOT scored. Blank means: no evidence-backed signal.
+    Tested on ~9,500 buying episodes (Jan 2024 - Nov 2026). Only one finding held up in every period:
+      * Mega-cap - company worth over $10B at purchase (lagged its benchmark at 60 and 180 days)
+    Cluster buying looked helpful on a smaller sample but showed no edge on the full data, so it is
+    NOT tagged. Title, dollar size and position increase showed no reliable effect either.
+    Blank means: no evidence-backed signal.
     """
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
     df = df.sort_values(by="parsed_date", ascending=True).reset_index(drop=True)
@@ -168,8 +167,6 @@ def add_signal_tags(df):
         n = window_df["insider_name"].nunique()
         n_insiders.append(n)
         t = []
-        if n >= 2:
-            t.append(f"👥 Cluster buy ({n} insiders in 30d)")
         mc = row.get("market_cap")
         if pd.notnull(mc) and float(mc) > 10e9:
             t.append("🏛️ Mega-cap (historically weaker)")
@@ -459,8 +456,9 @@ and a ⚠️ next to a rating means over 20% of that buyer's episodes could not 
 
 **Signal tags (no score).** We tested every idea we could (insider title, dollar size, position increase,
 company size, sector, cluster buying, prior record) against actual results. Almost nothing predicted outcomes
-reliably, so we do not give a score. Only two tags survive: **Cluster buy** and **Mega-cap** (companies over $10B
-lagged their benchmark). A blank means no evidence-backed signal. The data covers about 10 months and one market
+reliably, so we do not give a score. Only one tag survives: **Mega-cap** (companies over $10B lagged their benchmark in every period we
+tested). Cluster buying looked helpful on a smaller sample but not on the full data, so it is not tagged.
+A blank means no evidence-backed signal. The data covers about 10 months and one market
 regime, so even these tags are modest and uncertain. A buyer's own track record is shown on the second tab.
 
 **Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
@@ -498,7 +496,6 @@ show_flags_only = st.sidebar.checkbox(
 st.sidebar.markdown("---")
 st.sidebar.markdown("### 📖 Signal Tags")
 st.sidebar.markdown("""
-- **👥 Cluster buy**: 2+ different insiders bought the same stock within 30 days.
 - **🏛️ Mega-cap**: company over $10B; historically lagged its benchmark.
 - **Blank**: no evidence-backed signal. Most purchases have none, and that is intentional.
 
