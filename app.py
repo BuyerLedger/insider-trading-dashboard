@@ -154,11 +154,11 @@ TAG_INFO = {
         "read": "A higher average, but the typical purchase did no better than the rest. It marks purchases with more big winners, not better odds.",
     },
     "record": {
-        "icon": "🏆", "name": "Proven buyer record",
+        "icon": "🏆", "name": "Good buyer track record",
         "rule": "This buyer has at least 2 earlier buying episodes with a 60-day result, and they averaged +5 points of alpha or better.",
         "short_rule": "Buyer's 2+ earlier matured episodes averaged +5 alpha or better.",
-        "phrase": "Purchases by buyers with a proven record",
-        "read": "The best-supported tag. It was not driven by a few famous buyers (it spans 200+ buyers). The edge is still modest, and it is unproven until the out-of-sample results arrive.",
+        "phrase": "Purchases by buyers with a good track record",
+        "read": "The best-supported tag, but the support is weak. When we count each buying spree once and use only results known at the time, the typical gap versus other purchases is under 1 point and could be chance. It was not driven by a few famous buyers, but a buyer's past record is not a prediction. Unproven until the out-of-sample results arrive.",
     },
     "size": {
         "icon": "📏", "name": "Meaningful size",
@@ -185,6 +185,8 @@ def display_tags(raw):
     for p in parts:
         if p.startswith("📏"):
             continue
+        if p.startswith("🏆"):
+            p = "🏆 Good buyer track record"
         if p.startswith("🏛️"):
             p = "🏛️ Mega-cap (fewer big winners)"
         out.append(p)
@@ -642,8 +644,9 @@ and a ⚠️ next to a rating means over 20% of that buyer's episodes could not 
 **Signal tags (experimental, no score).** We tested every idea we could (insider title, dollar size, position
 increase, company size, sector, cluster buying, momentum, buyer record) against actual results. Most predicted nothing,
 so there is no score. Four weak patterns showed up in more than one year: stocks that were **already rising**,
-**meaningful-size** purchases (not tiny ones), buyers with a **proven record**, and **mega-caps** (which lag).
-We tested about 45 ideas, so some of this may be chance. The rules were **frozen on 2026-11-30** and every purchase is
+**meaningful-size** purchases (not tiny ones), buyers with a **good track record**, and **mega-caps** (which lag).
+We tested about 45 ideas, so some of this may be chance. In particular, a buyer's past record is only a weak hint about
+their next purchase: when we count each buying spree once, the difference is small and not reliable. The rules were **frozen on 2026-11-30** and every purchase is
 logged with its tags at the time, so we can show how they really perform. The typical insider purchase lagged its
 benchmark; the averages are pulled up by a few big winners. A blank means no tag.
 
@@ -919,6 +922,7 @@ with tab2:
             st.markdown("---")
             st.markdown(f"### 📄 Full Trade History & Horizon Alpha: {chosen_purchaser}")
 
+            st.caption("A rating describes this buyer's past results. It is not a prediction: in our data, past record has been only a weak hint about the next purchase.")
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Track Record Rating", chosen_row["Track Record Rating"])
             m2.metric("Matured Episodes (60D+)", f"{chosen_row['Matured Episodes']} of {chosen_row['Buying Episodes']}",
