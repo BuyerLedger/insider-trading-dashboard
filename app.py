@@ -228,33 +228,37 @@ def tag_headline(key, ev):
         return None
     share = flagged / total
     if pd.isnull(t["hit_pct_60d"]) or int(t["n_60d"]) < 100:
-        color, label = "amber", "Not enough results yet"
+        color, label = "amber", "Too early to tell"
         return dict(color=color, label=label, share=share,
-                    short=f"{share:.0%} of purchases · too few 60-day results to judge",
-                    long=f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases, but there are too few 60-day results to judge them.")
+                    short=f"Makes up {share:.0%} of purchases.<br>Too few results so far to judge.",
+                    long=f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases, but there are too few results so far to judge them.")
     hit, hit_a = float(t["hit_pct_60d"]), float(al["hit_pct_60d"])
     med, med_a = float(t["median_a60"]), float(al["median_a60"])
     mean, mean_a = float(t["mean_a60"]), float(al["mean_a60"])
     better = (hit - hit_a >= 2.0) and (med - med_a >= 0.5)
     worse = (hit - hit_a <= -2.0) and (med - med_a <= -0.5)
     if better and mean - mean_a <= -2.0:
-        color, label = "amber", "Better typical result, but fewer big winners"
+        color, label = "amber", "Steadier results, but fewer big winners"
     elif better:
-        color, label = "green", "Better typical result"
+        color, label = "green", "Did better than most"
     elif worse:
-        color, label = "red", "Worse typical result"
+        color, label = "red", "Did worse than most"
     elif mean - mean_a >= 2.0:
-        color, label = "blue", "Bigger winners, same typical result"
+        color, label = "blue", "More big winners, typical buy no better"
     elif mean - mean_a <= -2.0:
-        color, label = "amber", "Fewer big winners, same typical result"
+        color, label = "amber", "Fewer big winners, typical buy no worse"
     else:
-        color, label = "gray", "About the same as all purchases"
-    short = f"{share:.0%} of purchases · {hit:.0f}% beat benchmark at 60 days (all: {hit_a:.0f}%) · typical {med:+.1f} (all: {med_a:+.1f})"
-    long = (f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases. At 60 days, {hit:.0f}% beat their benchmark "
-            f"(all purchases: {hit_a:.0f}%), the typical result was {med:+.1f} points (all: {med_a:+.1f}) and the average was {mean:+.1f} (all: {mean_a:+.1f}).")
+        color, label = "gray", "No real difference"
+    short = (f"Makes up {share:.0%} of purchases.<br>"
+             f"{hit:.0f} in 100 beat the market after 60 days (all purchases: {hit_a:.0f}).<br>"
+             f"Typical result: {med:+.1f} points vs the market (all purchases: {med_a:+.1f}).")
+    long = (f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases. After 60 days, {hit:.0f} in 100 beat the market "
+            f"(all purchases: {hit_a:.0f} in 100). The typical result was {med:+.1f} points vs the market (all purchases: {med_a:+.1f}), "
+            f"and the average was {mean:+.1f} (all purchases: {mean_a:+.1f}).")
     if not pd.isnull(t["hit_pct_180d"]) and int(t["n_180d"]) >= 100:
-        long += (f" At 180 days, {float(t['hit_pct_180d']):.0f}% beat their benchmark (all: {float(al['hit_pct_180d']):.0f}%) "
-                 f"and the typical result was {float(t['median_a180']):+.1f} (all: {float(al['median_a180']):+.1f}).")
+        long += (f" After 180 days, {float(t['hit_pct_180d']):.0f} in 100 beat the market (all purchases: {float(al['hit_pct_180d']):.0f}) "
+                 f"and the typical result was {float(t['median_a180']):+.1f} (all purchases: {float(al['median_a180']):+.1f}).")
+    long += " (\"Typical\" is the middle purchase. The average is lifted by a few big winners.)"
     return dict(color=color, label=label, share=share, short=short, long=long)
 
 
@@ -305,7 +309,7 @@ def render_tag_evidence(key, ev, lo, hi):
     share = f"{flagged / total:.0%}" if total else "n/a"
     st.markdown(f"**Flagged:** {flagged:,} of {total:,} purchases{span}, or {share}.")
     rows = pd.DataFrame({
-        "": ["Won vs benchmark", "Typical result (median alpha)", "Average alpha", "Purchases with a result"],
+        "": ["Beat the market", "Typical result (middle purchase)", "Average result", "Purchases with a result"],
         "60 days, tagged": [f"{num(t_in['hit_pct_60d'])}%", num(t_in["median_a60"], 1, True), num(t_in["mean_a60"], 1, True), f"{int(t_in['n_60d']):,}"],
         "60 days, all purchases": [f"{num(a_in['hit_pct_60d'])}%", num(a_in["median_a60"], 1, True), num(a_in["mean_a60"], 1, True), f"{int(a_in['n_60d']):,}"],
         "180 days, tagged": [f"{num(t_in['hit_pct_180d'])}%", num(t_in["median_a180"], 1, True), num(t_in["mean_a180"], 1, True), f"{int(t_in['n_180d']):,}"],
@@ -316,10 +320,10 @@ def render_tag_evidence(key, ev, lo, hi):
     n_out = int(t_out["n_purchases"]) if t_out is not None else 0
     n_out60 = int(t_out["n_60d"]) if t_out is not None else 0
     if n_out60 > 0:
-        st.markdown(f"**Out-of-sample test** (purchases from Oct 1, 2026, after the rules were frozen): {n_out:,} flagged, {n_out60:,} with a 60-day result. Typical result {num(t_out['median_a60'], 1, True)}, {num(t_out['hit_pct_60d'])}% won.")
+        st.markdown(f"**Out-of-sample test** (purchases from Oct 1, 2026, after the rules were frozen): {n_out:,} flagged, {n_out60:,} with a 60-day result. Typical result {num(t_out['median_a60'], 1, True)} points vs the market, and {num(t_out['hit_pct_60d'])} in 100 beat it.")
     else:
         st.markdown(f"**Out-of-sample test** (purchases from Oct 1, 2026, after the rules were frozen): {n_out:,} flagged so far, none with a 60-day result yet. The first arrive around February 2027.")
-    st.caption("These figures come from the same data we used to find the rules, so they flatter the tags. The out-of-sample test above is the honest one. Alpha = the stock's return minus its benchmark's.")
+    st.caption("These figures come from the same data we used to find the rules, so they flatter the tags. The out-of-sample test above is the honest one. \"Result\" = the stock's return minus a market index matched to the company's size, in percentage points.")
 
 
 def add_signal_tags(df):
