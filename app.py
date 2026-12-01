@@ -1,5 +1,7 @@
 from datetime import datetime
+import hmac
 import os
+import uuid
 import pandas as pd
 import psycopg2
 import streamlit as st
@@ -615,6 +617,71 @@ def filter_out_institutions(df, hide_flag):
         ~df["insider_name"].str.upper().str.contains(pattern, na=False)
     ].reset_index(drop=True)
 
+
+def log_visit():
+    """Record ONE anonymous visit per browser session: time, a random id, and the optional ?src= tag.
+    No names, IP addresses or personal data. Visits from a link ending in ?src=me (or ?stats=...) are skipped."""
+    if st.session_state.get("visit_logged"):
+        return
+    st.session_state["visit_logged"] = True
+    try:
+        src = str(st.query_params.get("src", "") or "").strip()[:40]
+        if src.lower() == "me" or st.query_params.get("stats"):
+            return
+        conn = get_db_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO site_visits (session_id, source) VALUES (%s, %s)",
+                            (uuid.uuid4().hex, src or None))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass   # the counter must never break the page
+
+
+def show_owner_stats():
+    """Visitor numbers, shown ONLY when the link ends in ?stats=<your key> and STATS_KEY is set in Streamlit secrets."""
+    try:
+        key = st.secrets.get("STATS_KEY")
+    except Exception:
+        key = None
+    given = st.query_params.get("stats")
+    if not key or not given or not hmac.compare_digest(str(given), str(key)):
+        return
+    try:
+        conn = get_db_connection()
+        try:
+            daily = pd.read_sql("SELECT day, visits FROM visits_summary WHERE day >= CURRENT_DATE - 29 ORDER BY day", conn)
+            total = pd.read_sql("SELECT COUNT(*) AS n FROM site_visits", conn)["n"].iloc[0]
+            srcs = pd.read_sql(
+                "SELECT COALESCE(source, '(no tag)') AS source, COUNT(*) AS visits FROM site_visits "
+                "WHERE visited_at >= now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC LIMIT 15", conn)
+        finally:
+            conn.close()
+    except Exception as e:
+        st.warning(f"Visitor stats not available yet: {e}")
+        return
+    with st.expander("📈 Visitor stats (owner only)", expanded=True):
+        today = pd.Timestamp.now(tz="America/New_York").date()
+        d = daily.copy()
+        d["day"] = pd.to_datetime(d["day"]).dt.date
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Visits today", int(d.loc[d["day"] == today, "visits"].sum()))
+        c2.metric("Last 7 days", int(d.loc[d["day"] > today - pd.Timedelta(days=7), "visits"].sum()))
+        c3.metric("Last 30 days", int(d["visits"].sum()))
+        c4.metric("All time", int(total))
+        if not d.empty:
+            st.bar_chart(d.set_index("day")["visits"])
+        if not srcs.empty:
+            st.caption("Where visits came from (last 30 days), by the ?src= tag on the link")
+            st.dataframe(srcs, hide_index=True, use_container_width=True)
+        st.caption("One visit = one browser session. A person who returns tomorrow counts again, "
+                   "and several tabs count separately. Visits tagged ?src=me are never recorded.")
+
+
+log_visit()
+show_owner_stats()
 
 st.title("📊 Insider Transactions Dashboard")
 st.write(
