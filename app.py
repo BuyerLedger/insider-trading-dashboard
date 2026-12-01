@@ -782,7 +782,7 @@ with tab1:
             on_select="rerun",
             selection_mode="single-row",
             key="insider_table_selection",
-            column_config={"🧪 Signals (experimental)": st.column_config.TextColumn(width="large")},
+            column_config={"🧪 Signals (experimental)": st.column_config.TextColumn(width="medium")},
         )
 
         selected_indices = event.get("selection", {}).get("rows", [])
