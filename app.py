@@ -802,6 +802,7 @@ with tab1:
             display_source = display_source[display_source["Signals"] != ""]
 
         st.subheader("📋 Insider Transactions Database")
+        st.caption("🧪 Signals are experimental tags, not scores or predictions. See “How this works” for details.")
 
         display_df = display_source[[
             "transaction_date",
@@ -825,7 +826,7 @@ with tab1:
 
         display_df.columns = [
             "Transaction Date",
-            "🧪 Signals (experimental)",
+            "🧪 Signals",
             "Ticker",
             "Sector",
             "Insider Name",
@@ -849,7 +850,7 @@ with tab1:
             on_select="rerun",
             selection_mode="single-row",
             key="insider_table_selection",
-            column_config={"🧪 Signals (experimental)": st.column_config.TextColumn(width="medium")},
+            column_config={"🧪 Signals": st.column_config.TextColumn(width="small")},
         )
 
         selected_indices = event.get("selection", {}).get("rows", [])
@@ -1011,10 +1012,14 @@ with tab2:
                 "Shares Bought", "Est. Value ($)", "Total Return", "Alpha Return", "60D Alpha", "180D Alpha"
             ]]
             purchaser_trades.columns = [
-                "Transaction Date", "Ticker", "🧪 Signals (experimental)",
+                "Transaction Date", "Ticker", "🧪 Signals",
                 "Shares Bought", "Est. Value ($)", "Current Return", "Current Alpha", "60D Alpha", "180D Alpha"
             ]
-            st.dataframe(purchaser_trades, use_container_width=True)
+            st.dataframe(
+                purchaser_trades,
+                use_container_width=True,
+                column_config={"🧪 Signals": st.column_config.TextColumn(width="small")},
+            )
         else:
             st.info("👆 Click any recent buyer row above to inspect their full trade history, 60D/180D benchmark alpha, and track record scorecard.")
     else:
