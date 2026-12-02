@@ -12,7 +12,7 @@ import yfinance as yf
 SOURCE_VIEW = "insider_trades_open_market"
 
 st.set_page_config(
-    page_title="Insider Transactions Dashboard",
+    page_title="Buyer Ledger",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -683,15 +683,21 @@ def show_owner_stats():
 log_visit()
 show_owner_stats()
 
-st.title("📊 Insider Transactions Dashboard")
+SUBSTACK_URL = "https://buyerledger.substack.com/subscribe"
+
+st.title("Buyer Ledger")
+st.subheader("What insiders bought, and what happened next.")
 st.write(
-    "Market-wide tracking of open-market insider purchases ($50,000+), with track records by buyer."
+    "Open-market insider purchases of $50,000 or more, tracked by buyer. "
+    "Sales, stock awards and tax withholdings are left out on purpose."
 )
+st.markdown(f"📬 **[Get the free weekly issue]({SUBSTACK_URL})**")
 
 with st.expander("ℹ️ How this works & its limits"):
     st.markdown("""
 **What is tracked.** Open-market stock purchases (SEC Form 4, transaction code P) of **$50,000 or more** in a
-single filing day, by company insiders and large holders. Coverage starts **January 2024**.
+single filing day, by company insiders and large holders. Coverage starts **January 2024**. Sales, stock awards,
+option exercises, gifts and shares withheld for taxes are not included, even though they also appear on Form 4.
 
 **What is left out.** Purchases that are part of an IPO, follow-on offering or private placement (identified from the
 filing's own footnotes and price patterns), market makers, mutual funds, non-US listings and weekend-dated filings.
@@ -725,8 +731,11 @@ About 1 in 20 purchases is filed more than 5 days after the trade, and about 1 i
 Results are measured from the trade date, so for those late filings part of the move happened before the public could see it.
 
 *This is research information, not investment advice. Past results do not predict future returns.*
+
+Corrections and questions: thebuyerledger@gmail.com
 """)
 
+st.sidebar.markdown(f"📬 **[Get the free weekly issue]({SUBSTACK_URL})**")
 st.sidebar.header("Filter Dashboard")
 selected_year = st.sidebar.selectbox(
     "Filter by Year (Live Feed)", ["All Years", "2026", "2025", "2024", "Older"]
