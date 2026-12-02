@@ -157,8 +157,8 @@ TAG_INFO = {
     },
     "record": {
         "icon": "🏆", "name": "Good buyer track record",
-        "rule": "This buyer has at least 2 earlier buying episodes with a 60-day result, and they averaged +5 points of alpha or better.",
-        "short_rule": "Buyer's 2+ earlier matured episodes averaged +5 alpha or better.",
+        "rule": "This buyer has at least 2 earlier buying episodes with a 60-day result, and they beat their market index by an average of 5 percentage points or more.",
+        "short_rule": "Buyer's 2+ earlier episodes beat the market by 5+ points on average.",
         "phrase": "Purchases by buyers with a good track record",
         "read": "The best-supported tag, but the support is weak. When we count each buying spree once and use only results known at the time, the typical gap versus other purchases is under 1 point and could be chance. It was not driven by a few famous buyers, but a buyer's past record is not a prediction. Unproven until the out-of-sample results arrive.",
     },
@@ -428,16 +428,22 @@ def enrich_dataframe(df):
         tx_date = pd.to_datetime(str(row["transaction_date"])[:10])
         return (current_date - tx_date).days <= 2
 
+    # A purchase made in the last 2 days has barely had time to move, and a "+0.0%" would read as
+    # "went nowhere". Say it is too new instead of showing a number that means nothing yet.
     def format_gain(row):
+        if is_new(row):
+            return "Too new"
         profit = row["Unrealized Profit ($)"]
         if pd.isnull(profit):
-            return "N/A (New)" if is_new(row) else "N/A"
+            return "N/A"
         return f"+${profit:,.0f}" if profit >= 0 else f"-${abs(profit):,.0f}"
 
     def format_return(row):
+        if is_new(row):
+            return "Too new"
         ret = row["Return (%)"]
         if pd.isnull(ret):
-            return "N/A (New)" if is_new(row) else "N/A"
+            return "N/A"
         return fmt_pct(ret)
 
     df["Unrealized Gain"] = df.apply(format_gain, axis=1)
@@ -471,6 +477,8 @@ def enrich_dataframe(df):
 
     df["Benchmark Return"] = df["Benchmark Return (%)"].apply(fmt_pct)
     df["Alpha Return"] = df["Alpha Return (%)"].apply(fmt_pct)
+    _too_new = df.apply(is_new, axis=1)
+    df.loc[_too_new, ["Benchmark Return", "Alpha Return"]] = "Too new"
 
     return df
 
@@ -710,8 +718,8 @@ buyer. Similar names are never merged unless confirmed by hand.
 **Track record.** Purchases of the same stock by the same buyer within 30 days count as **one buying episode**,
 measured from its first purchase. Returns are the stock's price change over 60 and 180 days compared with a
 benchmark chosen by company size at purchase (small = IWM, mid = IJH, large = SPY). A buyer is only rated after
-**3 matured episodes**: Strong (average alpha +5% or more), Medium (-2% to +5%), Poor (below -2%).
-Stocks that were delisted or acquired have no price data. These are counted in the "No Price Data" column,
+**3 episodes with results** (60+ days old): Strong (beat the market by 5 points or more on average), Medium (between 2 points behind and 5 ahead), Poor (more than 2 points behind).
+Stocks that were delisted or acquired have no price data. These are counted in the "Can't Be Scored" column,
 and a ⚠️ next to a rating means over 20% of that buyer's episodes could not be scored.
 
 **Signal tags (experimental, no score).** We tested every idea we could (insider title, dollar size, position
@@ -735,7 +743,6 @@ Results are measured from the trade date, so for those late filings part of the 
 Corrections and questions: thebuyerledger@gmail.com
 """)
 
-st.sidebar.markdown(f"📬 **[Get the free weekly issue]({SUBSTACK_URL})**")
 st.sidebar.header("Filter Dashboard")
 selected_year = st.sidebar.selectbox(
     "Filter by Year (Live Feed)", ["All Years", "2026", "2025", "2024", "Older"]
@@ -762,12 +769,17 @@ show_flags_only = st.sidebar.checkbox(
     "Show only rows with a signal tag", value=False
 )
 
+show_all_cols = st.sidebar.checkbox(
+    "Show all table columns (wider)", value=False,
+    help="The default table shows the main columns. Turn this on to also see sector, shares, company size and benchmark.",
+)
+
 st.sidebar.markdown("---")
-st.sidebar.markdown("### 🧪 Signal Tags (experimental)")
-_ev_df, _ev_lo, _ev_hi = load_tag_evidence()
-for _k in ("record", "strength", "mega", "size"):
-    st.sidebar.markdown(tag_box_html(_k, _ev_df, compact=True), unsafe_allow_html=True)
-st.sidebar.markdown("""
+with st.sidebar.expander("🧪 Signal tags (experimental)"):
+    _ev_df, _ev_lo, _ev_hi = load_tag_evidence()
+    for _k in ("record", "strength", "mega", "size"):
+        st.markdown(tag_box_html(_k, _ev_df, compact=True), unsafe_allow_html=True)
+    st.markdown("""
 **Blank** = no tag. Most purchases have none. Click a tag under the table for the full data.
 
 Colours compare each tag with all purchases, on past data. Rules were found on that data and **frozen on 2026-11-30**;
@@ -795,13 +807,17 @@ with tab1:
         tagged_count = len(df[df["Signals"] != ""])
 
         col1, col2, col3, col4, col5 = st.columns(5)
-        col1.metric("Total Trades Tracked", len(df))
-        col2.metric("Rows with a signal tag", tagged_count)
-        col3.metric("Distinct tickers", df["ticker"].nunique())
-        col4.metric("Unique Insiders", df["insider_name"].nunique())
+        col1.metric("Purchases shown", len(df))
+        col2.metric("With a signal tag", tagged_count)
+        col3.metric("Different stocks", df["ticker"].nunique())
+        col4.metric("Different insiders", df["insider_name"].nunique())
         col5.metric(
-            "Total Dollar Volume",
+            "Dollar value shown",
             f"${df['est_value'].astype(float).sum():,.0f}",
+        )
+        st.caption(
+            f"These numbers describe the {len(df)} most recent purchases matching your filters, "
+            "not the whole database. Use “Max Rows to Load” in the sidebar to show more."
         )
 
         st.markdown("---")
@@ -813,53 +829,53 @@ with tab1:
         st.subheader("📋 Insider Transactions Database")
         st.caption("🧪 Signals are experimental tags, not scores or predictions. See “How this works” for details.")
 
-        display_df = display_source[[
-            "transaction_date",
-            "Signals",
-            "ticker",
-            "sector",
-            "insider_name",
-            "insider_title",
-            "Shares Bought",
-            "Est. Value ($)",
-            "Unrealized Gain",
-            "Total Return",
-            "60D Alpha",
-            "180D Alpha",
-            "Market Cap at Tx",
-            "market_cap_category",
-            "benchmark_ticker",
-            "Benchmark Return",
-            "Alpha Return",
-        ]]
-
-        display_df.columns = [
-            "Transaction Date",
-            "🧪 Signals",
-            "Ticker",
-            "Sector",
-            "Insider Name",
-            "Title",
-            "Shares Bought",
-            "Est. Value ($)",
-            "Unrealized Gain (Inc. Divs)",
-            "Total Return",
-            "60D Alpha",
-            "180D Alpha",
-            "Market Cap at Tx",
-            "Market Cap Tier",
-            "Benchmark",
-            "Benchmark Return",
-            "Alpha vs Benchmark",
+        # The main columns are always shown. The rest sit behind a sidebar checkbox so the table fits
+        # on screen, and every detail is also shown when you click a row.
+        table_cols = [
+            ("transaction_date", "Transaction Date"),
+            ("Signals", "🧪 Signals"),
+            ("ticker", "Ticker"),
+            ("insider_name", "Insider Name"),
+            ("insider_title", "Title"),
+            ("Est. Value ($)", "Est. Value ($)"),
+            ("Total Return", "Return to Date"),
+            ("60D Alpha", "60-Day vs Market"),
+            ("180D Alpha", "180-Day vs Market"),
         ]
+        if show_all_cols:
+            table_cols += [
+                ("sector", "Sector"),
+                ("Shares Bought", "Shares Bought"),
+                ("Unrealized Gain", "Unrealized Gain (Inc. Divs)"),
+                ("Market Cap at Tx", "Market Cap at Tx"),
+                ("market_cap_category", "Market Cap Tier"),
+                ("benchmark_ticker", "Benchmark"),
+                ("Benchmark Return", "Benchmark Return"),
+                ("Alpha Return", "Return vs Market to Date"),
+            ]
 
+        display_df = display_source[[src for src, _ in table_cols]].copy()
+        display_df.columns = [label for _, label in table_cols]
+
+        _vs_market_help = (
+            "How far the stock finished ahead of (+) or behind (-) a market index matched to the company's size, "
+            "in percentage points, {n} days after the purchase. "
+            "“Pending” = not enough time has passed. “N/A” = no price data (for example the company was later acquired)."
+        )
         event = st.dataframe(
             display_df,
             use_container_width=True,
             on_select="rerun",
             selection_mode="single-row",
             key="insider_table_selection",
-            column_config={"🧪 Signals": st.column_config.TextColumn(width="small")},
+            column_config={
+                "🧪 Signals": st.column_config.TextColumn(width="small"),
+                "Return to Date": st.column_config.TextColumn(
+                    help="The stock's price change since the purchase, with dividends. “Too new” = bought in the last 2 days."
+                ),
+                "60-Day vs Market": st.column_config.TextColumn(help=_vs_market_help.format(n=60)),
+                "180-Day vs Market": st.column_config.TextColumn(help=_vs_market_help.format(n=180)),
+            },
         )
 
         selected_indices = event.get("selection", {}).get("rows", [])
@@ -870,8 +886,13 @@ with tab1:
             st.write(f"**Selected:** {selected_row['ticker']} — {selected_row['insider_name']} ({str(selected_row['transaction_date'])[:10]})")
             col_a, col_b = st.columns(2)
             with col_a:
+                st.write(f"**Title:** {selected_row['insider_title']}  |  **Sector:** {selected_row['sector']}")
+                st.write(f"**Shares bought:** {selected_row['Shares Bought']}  |  **Estimated value:** {selected_row['Est. Value ($)']}")
+                st.write(f"**Company size at purchase:** {selected_row['Market Cap at Tx']} ({selected_row['market_cap_category']})")
+                st.write(f"**Return to date:** {selected_row['Total Return']}  |  **Gain/loss:** {selected_row['Unrealized Gain']}")
+                st.write(f"**Market index ({selected_row['benchmark_ticker']}, matched to company size) to date:** {selected_row['Benchmark Return']}  |  **Stock vs market to date:** {selected_row['Alpha Return']}")
+                st.write(f"**60-day result vs market:** {selected_row['60D Alpha']}  |  **180-day result vs market:** {selected_row['180D Alpha']}")
                 st.write(f"**Signals:** {selected_row['Signals'] or 'none'}")
-                st.write(f"**60D Alpha:** {selected_row['60D Alpha']} | **180D Alpha:** {selected_row['180D Alpha']}")
                 if pd.notnull(selected_row.get("sig_oos")):
                     st.caption("Out-of-sample (the rules were frozen before this trade's result existed)." if bool(selected_row["sig_oos"]) else "In-sample (the rules were found using data like this).")
             with col_b:
@@ -882,7 +903,7 @@ with tab1:
                 pc = selected_row.get("sig_pct_company")
                 st.write("**Purchase as % of the company's value:** " + (f"{float(pc):.3f}%" if pd.notnull(pc) else "N/A"))
                 pn, pm = selected_row.get("sig_prior_n"), selected_row.get("sig_prior_mean")
-                st.write("**Buyer's earlier record:** " + (f"{int(pn)} earlier matured episodes, avg 60D alpha {fmt_pct(pm)}" if pd.notnull(pn) and int(pn) > 0 and pd.notnull(pm) else "no earlier matured episodes"))
+                st.write("**Buyer's earlier record:** " + (f"{int(pn)} earlier completed buying episodes, average 60-day result vs market {fmt_pct(pm)}" if pd.notnull(pn) and int(pn) > 0 and pd.notnull(pm) else "no earlier completed episodes"))
             ev_df, ev_lo, ev_hi = load_tag_evidence()
             shown = [k for k in ("strength", "record", "mega") if TAG_INFO[k]["icon"] in str(selected_row["Signals"])]
             for k in shown:
@@ -903,7 +924,7 @@ with tab1:
 
 with tab2:
     st.subheader("🕵️ Recent Buyers & Historical Track Record")
-    st.write("Sorted by **Most Recent Purchase** so you can vet active buyers against their matured 60D & 180D benchmark alpha.")
+    st.write("Buyers sorted by **most recent purchase**. Click a buyer to see their full history and how their past purchases did against the market 60 and 180 days later.")
 
     dir_raw = load_full_history_for_directory()
     dir_source = filter_out_institutions(dir_raw, hide_institutions)
@@ -937,7 +958,7 @@ with tab2:
             matured_trade_count = len(episodes[episodes["alpha_60d_num"].notnull() | episodes["alpha_180d_num"].notnull()])
 
             if matured_trade_count < 3:   # launch bar: no rating until 3 matured buying episodes
-                rating = "⏳ No Mature Data"
+                rating = "⏳ Too early to rate"
             else:
                 valid_horizon_means = [x for x in [avg_60_alpha, avg_180_alpha] if x is not None]
                 blended_horizon_alpha = sum(valid_horizon_means) / len(valid_horizon_means)
@@ -989,7 +1010,30 @@ with tab2:
         p_event = st.dataframe(
             agg_df,
             use_container_width=True,
-            column_config={"Buyer Key": None, "Search Text": None},
+            column_config={
+                "Buyer Key": None,
+                "Search Text": None,
+                "Buying Episodes": st.column_config.NumberColumn(
+                    "Buying Episodes",
+                    help="Purchases of the same stock by the same buyer within 30 days of each other count as one episode.",
+                ),
+                "Matured Episodes": st.column_config.NumberColumn(
+                    "Episodes with Results",
+                    help="Episodes old enough (60+ days) to have a measured result.",
+                ),
+                "No Price Data": st.column_config.NumberColumn(
+                    "Can't Be Scored",
+                    help="Old episodes with no price history, for example because the company was later acquired or delisted.",
+                ),
+                "Avg 60D Alpha": st.column_config.TextColumn(
+                    "Avg 60-Day vs Market",
+                    help="Average of how far each episode finished ahead of (+) or behind (-) its market index after 60 days, in percentage points.",
+                ),
+                "Avg 180D Alpha": st.column_config.TextColumn(
+                    "Avg 180-Day vs Market",
+                    help="The same measure after 180 days.",
+                ),
+            },
             on_select="rerun",
             selection_mode="single-row",
             key="purchaser_table_selection"
@@ -1002,15 +1046,18 @@ with tab2:
             chosen_key = chosen_row["Buyer Key"]
 
             st.markdown("---")
-            st.markdown(f"### 📄 Full Trade History & Horizon Alpha: {chosen_purchaser}")
+            st.markdown(f"### 📄 Full trade history: {chosen_purchaser}")
 
             st.caption("A rating describes this buyer's past results. It is not a prediction: in our data, past record has been only a weak hint about the next purchase.")
-            m1, m2, m3, m4 = st.columns(4)
+            # The rating column is wider so text like "Medium Performer" is not cut off.
+            m1, m2, m3, m4 = st.columns([2.2, 1.3, 1.3, 1.3])
             m1.metric("Track Record Rating", chosen_row["Track Record Rating"])
-            m2.metric("Matured Episodes (60D+)", f"{chosen_row['Matured Episodes']} of {chosen_row['Buying Episodes']}",
-                      help="An episode = purchases of the same stock within 30 days of each other, counted once, measured from the first purchase.")
-            m3.metric("Avg 60D Alpha vs Benchmark", chosen_row["Avg 60D Alpha"])
-            m4.metric("Avg 180D Alpha vs Benchmark", chosen_row["Avg 180D Alpha"])
+            m2.metric("Episodes with Results", f"{chosen_row['Matured Episodes']} of {chosen_row['Buying Episodes']}",
+                      help="An episode = purchases of the same stock within 30 days of each other, counted once, measured from the first purchase. It has a result once 60+ days have passed.")
+            m3.metric("Avg 60-Day vs Market", chosen_row["Avg 60D Alpha"],
+                      help="Average of how far each episode finished ahead of (+) or behind (-) its market index after 60 days, in percentage points.")
+            m4.metric("Avg 180-Day vs Market", chosen_row["Avg 180D Alpha"],
+                      help="The same measure after 180 days.")
 
             # Enrich ONLY the selected buyer's trades on demand (fast!)
             raw_buyer_df = dir_source[dir_source["buyer_key"] == chosen_key].copy()
@@ -1022,7 +1069,7 @@ with tab2:
             ]]
             purchaser_trades.columns = [
                 "Transaction Date", "Ticker", "🧪 Signals",
-                "Shares Bought", "Est. Value ($)", "Current Return", "Current Alpha", "60D Alpha", "180D Alpha"
+                "Shares Bought", "Est. Value ($)", "Return to Date", "Stock vs Market to Date", "60-Day vs Market", "180-Day vs Market"
             ]
             st.dataframe(
                 purchaser_trades,
@@ -1030,6 +1077,6 @@ with tab2:
                 column_config={"🧪 Signals": st.column_config.TextColumn(width="small")},
             )
         else:
-            st.info("👆 Click any recent buyer row above to inspect their full trade history, 60D/180D benchmark alpha, and track record scorecard.")
+            st.info("👆 Click any buyer above to see their full trade history and how each purchase did against the market.")
     else:
         st.warning("No historical data available.")
