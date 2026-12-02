@@ -151,28 +151,28 @@ TAG_INFO = {
     "strength": {
         "icon": "💪", "name": "Buying into strength",
         "rule": "The stock was up more than 30% in the 90 days before the purchase, or more than 10% in the 30 days before.",
-        "short_rule": "Stock was up 30%+ in the prior 90 days, or 10%+ in the prior 30.",
+        "short_rule": "The stock had already gone up 30% or more in the 3 months before the purchase (or 10% or more in the last month).",
         "phrase": "Purchases made after the stock was already rising",
         "read": "A higher average, but the typical purchase did no better than the rest. It marks purchases with more big winners, not better odds.",
     },
     "record": {
         "icon": "🏆", "name": "Good buyer track record",
         "rule": "This buyer has at least 2 earlier buying episodes with a 60-day result, and they beat their market index by an average of 5 percentage points or more.",
-        "short_rule": "Buyer's 2+ earlier episodes beat the market by 5+ points on average.",
+        "short_rule": "This buyer's earlier purchases (at least 2) beat the market by 5 or more percentage points on average.",
         "phrase": "Purchases by buyers with a good track record",
         "read": "The best-supported tag, but the support is weak. When we count each buying spree once and use only results known at the time, the typical gap versus other purchases is under 1 point and could be chance. It was not driven by a few famous buyers, but a buyer's past record is not a prediction. Unproven until the out-of-sample results arrive.",
     },
     "size": {
         "icon": "📏", "name": "Meaningful size",
         "rule": "The purchase is at least 0.02% of the company's market value.",
-        "short_rule": "Purchase is at least 0.02% of the company's market value.",
+        "short_rule": "The purchase was at least 0.02% of the company's total value (about $20,000 in a $100 million company). Most purchases are, so it tells us little.",
         "phrase": "Purchases of at least 0.02% of the company's market value",
         "read": "This applies to more than half of all purchases, so it does not separate winners from losers. We keep recording it, but we do not show it on rows.",
     },
     "mega": {
         "icon": "🏛️", "name": "Mega-cap",
         "rule": "The company was worth more than $10 billion at the time of purchase.",
-        "short_rule": "Company worth more than $10 billion.",
+        "short_rule": "A very large company, worth more than $10 billion when the purchase was made.",
         "phrase": "Purchases in companies worth over $10 billion",
         "read": "Mega-caps produced fewer big winners, but the typical mega-cap purchase did about as well as any other. The average is lower, the typical result is not.",
     },
@@ -242,20 +242,20 @@ def tag_headline(key, ev):
     better = (hit - hit_a >= 2.0) and (med - med_a >= 0.5)
     worse = (hit - hit_a <= -2.0) and (med - med_a <= -0.5)
     if better and mean - mean_a <= -2.0:
-        color, label = "amber", "Steadier results, but fewer big winners"
+        color, label = "amber", "Steadier, but fewer big winners"
     elif better:
         color, label = "green", "Did better than most"
     elif worse:
         color, label = "red", "Did worse than most"
     elif mean - mean_a >= 2.0:
-        color, label = "blue", "More big winners, typical buy no better"
+        color, label = "blue", "A few big winners, typical buy no better"
     elif mean - mean_a <= -2.0:
-        color, label = "amber", "Fewer big winners, typical buy no worse"
+        color, label = "amber", "Fewer big winners, typical buy fine"
     else:
         color, label = "gray", "No real difference"
-    short = (f"Makes up {share:.0%} of purchases.<br>"
-             f"{hit:.0f} in 100 beat the market after 60 days (all purchases: {hit_a:.0f}).<br>"
-             f"Typical result: {med:+.1f} points vs the market (all purchases: {med_a:+.1f}).")
+    short = (f"Covers {share:.0%} of purchases.<br>"
+             f"After 60 days, {hit:.0f} out of 100 of these beat the market. For all purchases: {hit_a:.0f} out of 100.<br>"
+             f"The typical one finished {abs(med):.1f} points {'ahead of' if med >= 0 else 'behind'} the market. For all purchases: {abs(med_a):.1f} points {'ahead' if med_a >= 0 else 'behind'}.")
     long = (f"{TAG_INFO[key]['phrase']} make up {share:.0%} of all {total:,} purchases. After 60 days, {hit:.0f} in 100 beat the market "
             f"(all purchases: {hit_a:.0f} in 100). The typical result was {med:+.1f} points vs the market (all purchases: {med_a:+.1f}), "
             f"and the average was {mean:+.1f} (all purchases: {mean_a:+.1f}).")
@@ -274,7 +274,7 @@ def tag_box_html(key, ev, compact=False):
     label = h["label"] if h else "Evidence not available yet"
     body = (h["short"] if compact else h["long"]) if h else ""
     rule = info["short_rule"] if compact else info["rule"]
-    extra = " (recorded, not shown on rows)" if key == "size" and compact else ""
+    extra = " (not shown on rows)" if key == "size" and compact else ""
     return (f'<div style="border-left:5px solid {border};background:{bg};padding:8px 12px;margin:8px 0;border-radius:6px;">'
             f'<div style="font-weight:700;">{info["icon"]} {info["name"]}{extra}</div>'
             f'<div style="font-size:0.85em;opacity:0.85;margin:2px 0 4px 0;">{rule}</div>'
