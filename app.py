@@ -13,6 +13,7 @@ SOURCE_VIEW = "insider_trades_open_market"
 
 st.set_page_config(
     page_title="Buyer Ledger",
+    page_icon="logo.png",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -759,7 +760,12 @@ show_owner_stats()
 
 SUBSTACK_URL = "https://buyerledger.substack.com/subscribe"
 
-st.title("Buyer Ledger")
+_logo_col, _title_col = st.columns([1, 9])
+with _logo_col:
+    st.image("logo.png", width=90)
+with _title_col:
+    st.title("Buyer Ledger")
+    st.caption("Insider buying, brought to life.")
 st.subheader("What insiders bought, and what happened next.")
 st.write(
     "Open-market insider purchases of $50,000 or more, tracked by buyer. "
