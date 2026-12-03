@@ -41,7 +41,13 @@ def build_body(rows):
 
 
 def send_email(subject, body):
-    user, pw = os.environ["GMAIL_USER"], os.environ["GMAIL_APP_PASSWORD"]
+    user = os.environ.get("GMAIL_USER", "").strip()
+    pw = os.environ.get("GMAIL_APP_PASSWORD", "").replace(" ", "").strip()
+    if not user or not pw:
+        sys.exit("STOP: GMAIL_USER or GMAIL_APP_PASSWORD is empty. Add both as REPOSITORY secrets in "
+                 "Settings > Secrets and variables > Actions, with exactly those names.")
+    if len(pw) != 16:
+        sys.exit(f"STOP: the app password should be 16 letters with no spaces; the saved one has {len(pw)} characters.")
     msg = EmailMessage()
     msg["From"], msg["To"], msg["Subject"] = user, os.environ.get("ALERT_TO", user), subject
     msg.set_content(body)
