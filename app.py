@@ -591,22 +591,16 @@ def load_full_history_for_directory(limit_rows=60000):
     df["parsed_date"] = pd.to_datetime(df["transaction_date"].astype(str).str[:10])
     current_date = pd.Timestamp.now().normalize()
 
-    def compute_horizon_alpha(row, stock_ret_col, bench_ret_col, days_required):
-        s_ret = row.get(stock_ret_col)
-        b_ret = row.get(bench_ret_col)
-        if pd.notnull(s_ret) and pd.notnull(b_ret):
-            alpha_val = float(s_ret) - float(b_ret)
-            return alpha_val, fmt_pct(alpha_val)
-        days_elapsed = (current_date - row["parsed_date"]).days
-        return None, ("Pending" if days_elapsed < days_required else "N/A")
+    days_elapsed = (current_date - df["parsed_date"]).dt.days
 
-    a60 = df.apply(lambda r: compute_horizon_alpha(r, "return_60d_pct", "bench_return_60d_pct", 60), axis=1)
-    df["alpha_60d_num"] = [x[0] for x in a60]
-    df["60D Alpha"] = [x[1] for x in a60]
+    def horizon_alpha(stock_col, bench_col, days_required):
+        a = pd.to_numeric(df[stock_col], errors="coerce") - pd.to_numeric(df[bench_col], errors="coerce")
+        labels = [fmt_pct(v) if pd.notnull(v) else ("Pending" if d < days_required else "N/A")
+                  for v, d in zip(a, days_elapsed)]
+        return a.where(a.notnull(), None), labels
 
-    a180 = df.apply(lambda r: compute_horizon_alpha(r, "return_180d_pct", "bench_return_180d_pct", 180), axis=1)
-    df["alpha_180d_num"] = [x[0] for x in a180]
-    df["180D Alpha"] = [x[1] for x in a180]
+    df["alpha_60d_num"], df["60D Alpha"] = horizon_alpha("return_60d_pct", "bench_return_60d_pct", 60)
+    df["alpha_180d_num"], df["180D Alpha"] = horizon_alpha("return_180d_pct", "bench_return_180d_pct", 180)
 
     # From here on the buyer's display name is the name shown everywhere on the directory tab
     df["insider_name"] = df["buyer_name"]
@@ -624,6 +618,78 @@ def filter_out_institutions(df, hide_flag):
     return df[
         ~df["insider_name"].str.upper().str.contains(pattern, na=False)
     ].reset_index(drop=True)
+
+
+@st.cache_data(ttl=600, show_spinner="Loading buyer records...")
+def build_buyer_table(hide_flag):
+    """The whole buyers table, built once and cached (it used to be rebuilt on every click and keystroke)."""
+    dir_source = filter_out_institutions(load_full_history_for_directory(), hide_flag)
+    if dir_source.empty:
+        return pd.DataFrame()
+    grouped_records = []
+    for buyer_key, grp in dir_source.groupby("buyer_key"):
+        insider = grp["insider_name"].iloc[0]
+        grp_sorted = grp.sort_values(by="parsed_date", ascending=False)
+        latest_tx_date = str(grp_sorted["transaction_date"].iloc[0])[:10]
+        latest_ticker = grp_sorted["ticker"].iloc[0]
+        all_tickers = ", ".join(grp_sorted["ticker"].unique())
+        total_trades = len(grp_sorted)
+        total_invested = grp_sorted["est_value"].sum()
+
+        # BUYING EPISODES: purchases of the same ticker by the same buyer, each within 30 days of the
+        # previous one, are ONE decision. Performance is measured from the FIRST purchase of each episode.
+        asc = grp_sorted.sort_values(["ticker", "parsed_date"])
+        gap_days = asc.groupby("ticker")["parsed_date"].diff().dt.days
+        asc = asc.assign(_new_ep=(gap_days.isna() | (gap_days > 30)))
+        episodes = asc[asc["_new_ep"]]
+        n_episodes = len(episodes)
+
+        matured_60 = episodes["alpha_60d_num"].dropna()
+        matured_180 = episodes["alpha_180d_num"].dropna()
+
+        avg_60_alpha = matured_60.mean() if not matured_60.empty else None
+        avg_180_alpha = matured_180.mean() if not matured_180.empty else None
+        matured_trade_count = len(episodes[episodes["alpha_60d_num"].notnull() | episodes["alpha_180d_num"].notnull()])
+
+        if matured_trade_count < 3:   # launch bar: no rating until 3 matured buying episodes
+            rating = "⏳ Too early to rate"
+        else:
+            valid_horizon_means = [x for x in [avg_60_alpha, avg_180_alpha] if x is not None]
+            blended_horizon_alpha = sum(valid_horizon_means) / len(valid_horizon_means)
+
+            if blended_horizon_alpha >= 5.0:
+                rating = "🏆 Strong Performer"
+            elif blended_horizon_alpha >= -2.0:
+                rating = "⚖️ Medium Performer"
+            else:
+                rating = "📉 Poor Performer"
+
+        # Episodes old enough to have a 60D/180D result but with NO price data (delisted, acquired,
+        # foreign...). They can't be scored, so show them and flag the rating instead of hiding them.
+        elapsed_days = (pd.Timestamp.now().normalize() - episodes["parsed_date"]).dt.days
+        unpriced = int((episodes["alpha_60d_num"].isna() & episodes["alpha_180d_num"].isna()
+                        & (elapsed_days >= 90)).sum())
+        if n_episodes and unpriced / n_episodes > 0.2 and not rating.startswith("⏳"):
+            rating += " ⚠️"
+
+        grouped_records.append({
+            "Latest Purchase": latest_tx_date,
+            "Buyer Key": buyer_key,
+            "Search Text": f"{insider} {grp['member_names'].iloc[0]}",
+            "Insider Name": insider,
+            "Track Record Rating": rating,
+            "Latest Ticker": latest_ticker,
+            "All Tickers": all_tickers,
+            "Purchases": total_trades,
+            "Buying Episodes": n_episodes,
+            "Matured Episodes": matured_trade_count,
+            "No Price Data": unpriced,
+            "Avg 60D Alpha": fmt_pct(avg_60_alpha),
+            "Avg 180D Alpha": fmt_pct(avg_180_alpha),
+            "Total Invested ($)": f"${total_invested:,.0f}",
+        })
+
+    return pd.DataFrame(grouped_records)
 
 
 def log_visit():
@@ -932,70 +998,7 @@ with tab2:
     if not dir_source.empty:
         search_query = st.text_input("🔍 Search by Purchaser Name or Ticker:", "", key="dir_search")
 
-        grouped_records = []
-        for buyer_key, grp in dir_source.groupby("buyer_key"):
-            insider = grp["insider_name"].iloc[0]
-            grp_sorted = grp.sort_values(by="parsed_date", ascending=False)
-            latest_tx_date = str(grp_sorted["transaction_date"].iloc[0])[:10]
-            latest_ticker = grp_sorted["ticker"].iloc[0]
-            all_tickers = ", ".join(grp_sorted["ticker"].unique())
-            total_trades = len(grp_sorted)
-            total_invested = grp_sorted["est_value"].sum()
-
-            # BUYING EPISODES: purchases of the same ticker by the same buyer, each within 30 days of the
-            # previous one, are ONE decision. Performance is measured from the FIRST purchase of each episode.
-            asc = grp_sorted.sort_values(["ticker", "parsed_date"])
-            gap_days = asc.groupby("ticker")["parsed_date"].diff().dt.days
-            asc = asc.assign(_new_ep=(gap_days.isna() | (gap_days > 30)))
-            episodes = asc[asc["_new_ep"]]
-            n_episodes = len(episodes)
-
-            matured_60 = episodes["alpha_60d_num"].dropna()
-            matured_180 = episodes["alpha_180d_num"].dropna()
-
-            avg_60_alpha = matured_60.mean() if not matured_60.empty else None
-            avg_180_alpha = matured_180.mean() if not matured_180.empty else None
-            matured_trade_count = len(episodes[episodes["alpha_60d_num"].notnull() | episodes["alpha_180d_num"].notnull()])
-
-            if matured_trade_count < 3:   # launch bar: no rating until 3 matured buying episodes
-                rating = "⏳ Too early to rate"
-            else:
-                valid_horizon_means = [x for x in [avg_60_alpha, avg_180_alpha] if x is not None]
-                blended_horizon_alpha = sum(valid_horizon_means) / len(valid_horizon_means)
-
-                if blended_horizon_alpha >= 5.0:
-                    rating = "🏆 Strong Performer"
-                elif blended_horizon_alpha >= -2.0:
-                    rating = "⚖️ Medium Performer"
-                else:
-                    rating = "📉 Poor Performer"
-
-            # Episodes old enough to have a 60D/180D result but with NO price data (delisted, acquired,
-            # foreign...). They can't be scored, so show them and flag the rating instead of hiding them.
-            elapsed_days = (pd.Timestamp.now().normalize() - episodes["parsed_date"]).dt.days
-            unpriced = int((episodes["alpha_60d_num"].isna() & episodes["alpha_180d_num"].isna()
-                            & (elapsed_days >= 90)).sum())
-            if n_episodes and unpriced / n_episodes > 0.2 and not rating.startswith("⏳"):
-                rating += " ⚠️"
-
-            grouped_records.append({
-                "Latest Purchase": latest_tx_date,
-                "Buyer Key": buyer_key,
-                "Search Text": f"{insider} {grp['member_names'].iloc[0]}",
-                "Insider Name": insider,
-                "Track Record Rating": rating,
-                "Latest Ticker": latest_ticker,
-                "All Tickers": all_tickers,
-                "Purchases": total_trades,
-                "Buying Episodes": n_episodes,
-                "Matured Episodes": matured_trade_count,
-                "No Price Data": unpriced,
-                "Avg 60D Alpha": fmt_pct(avg_60_alpha),
-                "Avg 180D Alpha": fmt_pct(avg_180_alpha),
-                "Total Invested ($)": f"${total_invested:,.0f}",
-            })
-
-        agg_df = pd.DataFrame(grouped_records)
+        agg_df = build_buyer_table(hide_institutions)
 
         if search_query:
             q = search_query.upper()
