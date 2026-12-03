@@ -367,6 +367,18 @@ def safe_float(s):
         return 0.0
 
 
+# Securities that are NOT the company's common stock: preferred / preference shares, notes, options, warrants,
+# depositary shares of preferred. Their prices don't move with the ticker's common stock, so every return and
+# benchmark number on them would be wrong (e.g. LILA's Series A Preference Shares, bought at ~$20 vs common ~$10).
+NON_COMMON_RE = re.compile(
+    r"(prefer|preference|\bnotes?\b|debenture|option|right to buy|warrant|"
+    r"depositary shares (for|of)|^depositary shares$|cumulative|perpetual)", re.I)
+
+
+def is_non_common(security_title):
+    return bool(security_title and NON_COMMON_RE.search(security_title))
+
+
 def extract_purchases(root):
     """Open-market purchases (code P, acquired A), combined per transaction date.
 
@@ -378,6 +390,8 @@ def extract_purchases(root):
         code = tx.findtext(".//transactionCoding/transactionCode")
         acquired = tx.findtext(".//transactionAmounts/transactionAcquiredDisposedCode/value")
         if code != 'P' or acquired != 'A':
+            continue
+        if is_non_common((tx.findtext(".//securityTitle/value") or "").strip()):
             continue
         tx_date = (tx.findtext(".//transactionDate/value") or "").strip()[:10]
         if not tx_date:
