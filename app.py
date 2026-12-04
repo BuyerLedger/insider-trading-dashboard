@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import hmac
 import os
@@ -388,15 +389,14 @@ def enrich_dataframe(df):
         axis=1,
     )
 
-    perf = [
-        calculate_trade_performance(
-            row["ticker"],
-            row.get("benchmark_ticker"),
-            row["transaction_date"],
-            float(row["shares_bought"] or 0),
-        )
+    # Each row needs several live price lookups. Run them side by side (they mostly wait on the network)
+    # instead of one after another: this is what made the Latest purchases tab slow.
+    _jobs = [
+        (row["ticker"], row.get("benchmark_ticker"), row["transaction_date"], float(row["shares_bought"] or 0))
         for _, row in df.iterrows()
     ]
+    with ThreadPoolExecutor(max_workers=16) as _pool:
+        perf = list(_pool.map(lambda a: calculate_trade_performance(*a), _jobs))
     df["Unrealized Profit ($)"] = pd.to_numeric([p[0] for p in perf], errors="coerce")
     df["Return (%)"] = pd.to_numeric([p[1] for p in perf], errors="coerce")
     df["price_30d_change_pct"] = pd.to_numeric([p[2] for p in perf], errors="coerce")
@@ -859,7 +859,7 @@ if view == VIEW_FEED:
     selected_month = st.sidebar.selectbox("Filter by Month", months, index=0)
 
     max_rows = st.sidebar.slider(
-        "Max Rows to Load", 50, 1000, 200, step=50
+        "Max Rows to Load", 50, 1000, 100, step=50
     )
 
     df_feed_raw = load_filtered_feed(selected_year, selected_month, max_rows)
