@@ -13,7 +13,7 @@ SOURCE_VIEW = "insider_trades_open_market"
 
 st.set_page_config(
     page_title="Buyer Ledger",
-    page_icon="logo.png",
+    page_icon=("logo.png" if os.path.exists("logo.png") else "📈"),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -762,15 +762,12 @@ SUBSTACK_URL = "https://buyerledger.substack.com/subscribe"
 
 _logo_col, _title_col = st.columns([1, 9])
 with _logo_col:
-    st.image("logo.png", width=90)
+    if os.path.exists("logo.png"):
+        st.image("logo.png", width=90)
 with _title_col:
     st.title("Buyer Ledger")
     st.caption("Insider buying, brought to life.")
-st.markdown(
-    "**What insiders bought, and what happened next.** Open-market purchases of $50,000 or more, tracked by buyer. "
-    f"📬 [Free weekly issue]({SUBSTACK_URL})"
-)
-
+st.caption(f"Insider purchases of $50,000+, tracked by buyer · [Free weekly issue]({SUBSTACK_URL})")
 
 VIEW_BUYERS = "🕵️ Buyers & track records"
 VIEW_FEED = "📊 Latest purchases"
@@ -836,30 +833,11 @@ purchases from 2026-10-01 on are a true out-of-sample test. Effects are small an
 
 if view == VIEW_FEED:
     if not df.empty:
-        tagged_count = len(df[df["Signals"] != ""])
-
-        col1, col2, col3, col4, col5 = st.columns(5)
-        col1.metric("Purchases shown", len(df))
-        col2.metric("With a signal tag", tagged_count)
-        col3.metric("Different stocks", df["ticker"].nunique())
-        col4.metric("Different insiders", df["insider_name"].nunique())
-        col5.metric(
-            "Dollar value shown",
-            f"${df['est_value'].astype(float).sum():,.0f}",
-        )
-        st.caption(
-            f"These numbers describe the {len(df)} most recent purchases matching your filters, "
-            "not the whole database. Use “Max Rows to Load” in the sidebar to show more."
-        )
-
-        st.markdown("---")
-
         display_source = df
         if show_flags_only:
             display_source = display_source[display_source["Signals"] != ""]
 
-        st.subheader("📋 Insider Transactions Database")
-        st.caption("🧪 Signals are experimental tags, not scores or predictions. See “How this works” for details.")
+        st.caption("Tap a row for details. 🧪 Tags are experimental, not predictions.")
 
         # The main columns are always shown. The rest sit behind a sidebar checkbox so the table fits
         # on screen, and every detail is also shown when you click a row.
@@ -955,8 +933,7 @@ if view == VIEW_FEED:
         st.warning("No transactions found for the selected filters.")
 
 else:
-    st.subheader("🕵️ Buyers & their track records")
-    st.caption("Newest buyers first. Tap a buyer to see every purchase and how it did against the market 60 and 180 days later.")
+    st.caption("Newest buyers first. Tap a buyer to see their track record.")
 
     dir_raw = load_full_history_for_directory()
     dir_source = filter_out_institutions(dir_raw, hide_institutions)
