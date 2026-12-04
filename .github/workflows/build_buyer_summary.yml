@@ -2,6 +2,9 @@ name: Build Buyer Summary
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Link Buyers", "Build Buyer Groups"]   # buyer IDs change when buyers are rebuilt, so refresh right after
+    types: [completed]
   schedule:
     - cron: '41 */3 * * *'   # every 3 hours; the website reads the finished table
 
