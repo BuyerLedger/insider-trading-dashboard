@@ -534,14 +534,20 @@ def load_filtered_feed(selected_year, selected_month, max_rows):
 
 
 @st.cache_data(ttl=600)
-def load_full_history_for_directory(limit_rows=60000, buyer_key=None):
+def load_full_history_for_directory(limit_rows=60000, buyer_key=None, buyer_name=None):
     """Fast load using ONLY pre-computed Supabase columns (zero live yfinance calls) so Tab 2 loads instantaneously."""
     conn = get_db_connection()
     try:
         # Each row is attributed to a BUYER (a person plus the funds/firms filing with them),
         # built by build_buyer_groups.py + link_buyers.sql. Rows with no buyer yet fall back to the name.
         _where, _params = "", []
-        if buyer_key:
+        if buyer_name:
+            # Fallback when the saved buyer ID is out of date (buyer IDs change whenever buyers are rebuilt).
+            _where = ("WHERE v.id IN (SELECT t2.id FROM insider_trades t2 JOIN buyers b2 ON b2.buyer_id = t2.buyer_id "
+                      "WHERE b2.display_name = %s UNION SELECT id FROM insider_trades "
+                      "WHERE buyer_id IS NULL AND insider_name = %s)")
+            _params = [str(buyer_name), str(buyer_name)]
+        elif buyer_key:
             if str(buyer_key).startswith("b"):
                 _where, _params = ("WHERE v.id IN (SELECT id FROM insider_trades WHERE buyer_id = %s)",
                                [int(str(buyer_key)[1:])])
@@ -1109,6 +1115,8 @@ else:
 
             # Enrich ONLY the selected buyer's trades on demand (fast!)
             raw_buyer_df = load_full_history_for_directory(5000, chosen_key).copy()
+            if raw_buyer_df.empty:
+                raw_buyer_df = load_full_history_for_directory(5000, None, chosen_purchaser).copy()
             if raw_buyer_df.empty:
                 st.info("No trade rows found for this buyer (key: " + str(chosen_key) + "). Please tell the site owner.")
                 st.stop()
