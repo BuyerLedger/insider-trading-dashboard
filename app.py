@@ -766,115 +766,75 @@ with _logo_col:
 with _title_col:
     st.title("Buyer Ledger")
     st.caption("Insider buying, brought to life.")
-st.subheader("What insiders bought, and what happened next.")
-st.write(
-    "Open-market insider purchases of $50,000 or more, tracked by buyer. "
-    "Sales, stock awards and tax withholdings are left out on purpose."
+st.markdown(
+    "**What insiders bought, and what happened next.** Open-market purchases of $50,000 or more, tracked by buyer. "
+    f"📬 [Free weekly issue]({SUBSTACK_URL})"
 )
-st.markdown(f"📬 **[Get the free weekly issue]({SUBSTACK_URL})**")
 
-with st.expander("ℹ️ How this works & its limits"):
-    st.markdown("""
-**What is tracked.** Open-market stock purchases (SEC Form 4, transaction code P) of **$50,000 or more** in a
-single filing day, by company insiders and large holders. Coverage starts **January 2024**. Sales, stock awards,
-option exercises, gifts and shares withheld for taxes are not included, even though they also appear on Form 4.
 
-**What is left out.** Purchases that are part of an IPO, follow-on offering or private placement (identified from the
-filing's own footnotes and price patterns), market makers, mutual funds, non-US listings and weekend-dated filings.
-A few filings are checked and excluded by hand. No filter is perfect, so always confirm important trades on
-[SEC EDGAR](https://www.sec.gov/edgar/search/).
-
-**Buyers.** A person and the funds or firms that file *together* with them on the same Form 4 are combined into one
-buyer. Similar names are never merged unless confirmed by hand.
-
-**Track record.** Purchases of the same stock by the same buyer within 30 days count as **one buying episode**,
-measured from its first purchase. Returns are the stock's price change over 60 and 180 days compared with a
-benchmark chosen by company size at purchase (small = IWM, mid = IJH, large = SPY). A buyer is only rated after
-**3 episodes with results** (60+ days old): Strong (beat the market by 5 points or more on average), Medium (between 2 points behind and 5 ahead), Poor (more than 2 points behind).
-Stocks that were delisted or acquired have no price data. These are counted in the "Can't Be Scored" column,
-and a ⚠️ next to a rating means over 20% of that buyer's episodes could not be scored.
-
-**Signal tags (experimental, no score).** We tested every idea we could (insider title, dollar size, position
-increase, company size, sector, cluster buying, momentum, buyer record) against actual results. Most predicted nothing,
-so there is no score. Four weak patterns showed up in more than one year: stocks that were **already rising**,
-**meaningful-size** purchases (not tiny ones), buyers with a **good track record**, and **mega-caps** (which lag).
-We tested about 45 ideas, so some of this may be chance. In particular, a buyer's past record is only a weak hint about
-their next purchase: when we count each buying spree once, the difference is small and not reliable. The rules were **frozen on 2026-11-30** and every purchase is
-logged with its tags at the time, so we can show how they really perform. Among purchases we could score, the typical
-one did not beat its benchmark, and the averages are pulled up by a few big winners. About 1 in 9 purchases
-cannot be scored (companies later acquired or delisted have no price history), so that statement may change
-once we add a data source that keeps those stocks. A blank means no tag.
-
-**Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
-so the newest rows are the least verified.
-About 1 in 20 purchases is filed more than 5 days after the trade, and about 1 in 60 more than 30 days after.
-Results are measured from the trade date, so for those late filings part of the move happened before the public could see it.
-
-*This is research information, not investment advice. Past results do not predict future returns.*
-
-Corrections and questions: thebuyerledger@gmail.com
-""")
+VIEW_BUYERS = "🕵️ Buyers & track records"
+VIEW_FEED = "📊 Latest purchases"
+# Only the selected view runs (st.tabs ran BOTH on every click, which made the page slow, especially on phones).
+view = st.radio("View", [VIEW_BUYERS, VIEW_FEED], horizontal=True,
+                label_visibility="collapsed", key="main_view")
 
 st.sidebar.header("Filter Dashboard")
-selected_year = st.sidebar.selectbox(
-    "Filter by Year (Live Feed)", ["All Years", "2026", "2025", "2024", "Older"]
-)
-
-months = [
-    "All Months", "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
-]
-selected_month = st.sidebar.selectbox("Filter by Month (Live Feed)", months, index=0)
-
-max_rows = st.sidebar.slider(
-    "Max Rows to Load (Live Feed)", 50, 1000, 200, step=50
-)
-
 hide_institutions = st.sidebar.checkbox(
     "Hide Institutional / Fund Entities", value=False
 )
 
-df_feed_raw = load_filtered_feed(selected_year, selected_month, max_rows)
-df = filter_out_institutions(df_feed_raw, hide_institutions)
+if view == VIEW_FEED:
+    selected_year = st.sidebar.selectbox(
+        "Filter by Year", ["All Years", "2026", "2025", "2024", "Older"]
+    )
 
-show_flags_only = st.sidebar.checkbox(
-    "Show only rows with a signal tag", value=False
-)
+    months = [
+        "All Months", "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ]
+    selected_month = st.sidebar.selectbox("Filter by Month", months, index=0)
 
-show_all_cols = st.sidebar.checkbox(
-    "Show all table columns (wider)", value=False,
-    help="The default table shows the main columns. Turn this on to also see sector, shares, company size and benchmark.",
-)
+    max_rows = st.sidebar.slider(
+        "Max Rows to Load", 50, 1000, 200, step=50
+    )
 
-st.sidebar.markdown("---")
-with st.sidebar.expander("🧪 Signal tags (experimental)"):
-    _ev_df, _ev_lo, _ev_hi = load_tag_evidence()
-    for _k in ("record", "strength", "mega", "size"):
-        st.markdown(tag_box_html(_k, _ev_df, compact=True), unsafe_allow_html=True)
-    st.markdown("""
+    df_feed_raw = load_filtered_feed(selected_year, selected_month, max_rows)
+    df = filter_out_institutions(df_feed_raw, hide_institutions)
+
+    show_flags_only = st.sidebar.checkbox(
+        "Show only rows with a signal tag", value=False
+    )
+
+    show_all_cols = st.sidebar.checkbox(
+        "Show all table columns (wider)", value=False,
+        help="The default table shows the main columns. Turn this on to also see sector, shares, company size and benchmark.",
+    )
+
+    st.sidebar.markdown("---")
+    with st.sidebar.expander("🧪 Signal tags (experimental)"):
+        _ev_df, _ev_lo, _ev_hi = load_tag_evidence()
+        for _k in ("record", "strength", "mega", "size"):
+            st.markdown(tag_box_html(_k, _ev_df, compact=True), unsafe_allow_html=True)
+        st.markdown("""
 **Blank** = no tag. Most purchases have none. Click a tag under the table for the full data.
 
 Colours compare each tag with all purchases, on past data. Rules were found on that data and **frozen on 2026-11-30**;
 purchases from 2026-10-01 on are a true out-of-sample test. Effects are small and may not hold. Not predictions.
 """)
 
-if not df.empty:
-    st.sidebar.markdown("---")
-    st.sidebar.markdown("### 💾 Export Data")
-    csv_export = df.to_csv(index=False).encode("utf-8")
-    st.sidebar.download_button(
-        label="📥 Download Current Feed (CSV)",
-        data=csv_export,
-        file_name="insider_trades_filtered.csv",
-        mime="text/csv",
-    )
+    if not df.empty:
+        st.sidebar.markdown("---")
+        st.sidebar.markdown("### 💾 Export Data")
+        csv_export = df.to_csv(index=False).encode("utf-8")
+        st.sidebar.download_button(
+            label="📥 Download Current Feed (CSV)",
+            data=csv_export,
+            file_name="insider_trades_filtered.csv",
+            mime="text/csv",
+        )
 
-tab1, tab2 = st.tabs([
-    "📊 Live Transactions Feed",
-    "🕵️ Recent Buyers & Track Record",
-])
 
-with tab1:
+if view == VIEW_FEED:
     if not df.empty:
         tagged_count = len(df[df["Signals"] != ""])
 
@@ -994,15 +954,19 @@ with tab1:
     else:
         st.warning("No transactions found for the selected filters.")
 
-with tab2:
-    st.subheader("🕵️ Recent Buyers & Historical Track Record")
-    st.write("Buyers sorted by **most recent purchase**. Click a buyer to see their full history and how their past purchases did against the market 60 and 180 days later.")
+else:
+    st.subheader("🕵️ Buyers & their track records")
+    st.caption("Newest buyers first. Tap a buyer to see every purchase and how it did against the market 60 and 180 days later.")
 
     dir_raw = load_full_history_for_directory()
     dir_source = filter_out_institutions(dir_raw, hide_institutions)
 
     if not dir_source.empty:
-        search_query = st.text_input("🔍 Search by Purchaser Name or Ticker:", "", key="dir_search")
+        search_query = st.text_input("🔍 Search by buyer name or ticker:", "", key="dir_search")
+        _f1, _f2 = st.columns(2)
+        rated_only = _f1.checkbox("Only buyers with a track record", value=False,
+                                  help="Buyers with 3 or more buying episodes old enough to have a measured result.")
+        more_cols = _f2.checkbox("Show more columns", value=False)
 
         agg_df = build_buyer_table(hide_institutions)
 
@@ -1014,35 +978,45 @@ with tab2:
                 agg_df["All Tickers"].str.upper().str.contains(q, na=False)
             ]
 
+        if rated_only:
+            agg_df = agg_df[~agg_df["Track Record Rating"].str.startswith("⏳")]
+
         agg_df = agg_df.sort_values(by="Latest Purchase", ascending=False).reset_index(drop=True)
 
+        _buyer_cols = ["Latest Purchase", "Insider Name", "Latest Ticker", "Track Record Rating",
+                       "Matured Episodes", "Avg 60D Alpha"]
+        if more_cols:
+            _buyer_cols += ["All Tickers", "Purchases", "Buying Episodes", "No Price Data",
+                            "Avg 180D Alpha", "Total Invested ($)"]
+        _buyer_config = {
+            "Buying Episodes": st.column_config.NumberColumn(
+                "Buying Episodes",
+                help="Purchases of the same stock by the same buyer within 30 days of each other count as one episode.",
+            ),
+            "Matured Episodes": st.column_config.NumberColumn(
+                "Episodes with Results",
+                help="Episodes old enough (60+ days) to have a measured result.",
+            ),
+            "No Price Data": st.column_config.NumberColumn(
+                "Can't Be Scored",
+                help="Old episodes with no price history, for example because the company was later acquired or delisted.",
+            ),
+            "Avg 60D Alpha": st.column_config.TextColumn(
+                "Avg 60-Day vs Market",
+                help="Average of how far each episode finished ahead of (+) or behind (-) its market index after 60 days, in percentage points.",
+            ),
+            "Avg 180D Alpha": st.column_config.TextColumn(
+                "Avg 180-Day vs Market",
+                help="The same measure after 180 days.",
+            ),
+        }
+        _buyer_config = {k: v for k, v in _buyer_config.items() if k in _buyer_cols}
+
         p_event = st.dataframe(
-            agg_df,
+            agg_df[_buyer_cols],
             use_container_width=True,
-            column_config={
-                "Buyer Key": None,
-                "Search Text": None,
-                "Buying Episodes": st.column_config.NumberColumn(
-                    "Buying Episodes",
-                    help="Purchases of the same stock by the same buyer within 30 days of each other count as one episode.",
-                ),
-                "Matured Episodes": st.column_config.NumberColumn(
-                    "Episodes with Results",
-                    help="Episodes old enough (60+ days) to have a measured result.",
-                ),
-                "No Price Data": st.column_config.NumberColumn(
-                    "Can't Be Scored",
-                    help="Old episodes with no price history, for example because the company was later acquired or delisted.",
-                ),
-                "Avg 60D Alpha": st.column_config.TextColumn(
-                    "Avg 60-Day vs Market",
-                    help="Average of how far each episode finished ahead of (+) or behind (-) its market index after 60 days, in percentage points.",
-                ),
-                "Avg 180D Alpha": st.column_config.TextColumn(
-                    "Avg 180-Day vs Market",
-                    help="The same measure after 180 days.",
-                ),
-            },
+            hide_index=True,
+            column_config=_buyer_config,
             on_select="rerun",
             selection_mode="single-row",
             key="purchaser_table_selection"
@@ -1089,3 +1063,47 @@ with tab2:
             st.info("👆 Click any buyer above to see their full trade history and how each purchase did against the market.")
     else:
         st.warning("No historical data available.")
+
+
+st.markdown("---")
+with st.expander("ℹ️ How this works & its limits"):
+    st.markdown("""
+**What is tracked.** Open-market stock purchases (SEC Form 4, transaction code P) of **$50,000 or more** in a
+single filing day, by company insiders and large holders. Coverage starts **January 2024**. Sales, stock awards,
+option exercises, gifts and shares withheld for taxes are not included, even though they also appear on Form 4.
+
+**What is left out.** Purchases that are part of an IPO, follow-on offering or private placement (identified from the
+filing's own footnotes and price patterns), market makers, mutual funds, non-US listings and weekend-dated filings.
+A few filings are checked and excluded by hand. No filter is perfect, so always confirm important trades on
+[SEC EDGAR](https://www.sec.gov/edgar/search/).
+
+**Buyers.** A person and the funds or firms that file *together* with them on the same Form 4 are combined into one
+buyer. Similar names are never merged unless confirmed by hand.
+
+**Track record.** Purchases of the same stock by the same buyer within 30 days count as **one buying episode**,
+measured from its first purchase. Returns are the stock's price change over 60 and 180 days compared with a
+benchmark chosen by company size at purchase (small = IWM, mid = IJH, large = SPY). A buyer is only rated after
+**3 episodes with results** (60+ days old): Strong (beat the market by 5 points or more on average), Medium (between 2 points behind and 5 ahead), Poor (more than 2 points behind).
+Stocks that were delisted or acquired have no price data. These are counted in the "Can't Be Scored" column,
+and a ⚠️ next to a rating means over 20% of that buyer's episodes could not be scored.
+
+**Signal tags (experimental, no score).** We tested every idea we could (insider title, dollar size, position
+increase, company size, sector, cluster buying, momentum, buyer record) against actual results. Most predicted nothing,
+so there is no score. Four weak patterns showed up in more than one year: stocks that were **already rising**,
+**meaningful-size** purchases (not tiny ones), buyers with a **good track record**, and **mega-caps** (which lag).
+We tested about 45 ideas, so some of this may be chance. In particular, a buyer's past record is only a weak hint about
+their next purchase: when we count each buying spree once, the difference is small and not reliable. The rules were **frozen on 2026-11-30** and every purchase is
+logged with its tags at the time, so we can show how they really perform. Among purchases we could score, the typical
+one did not beat its benchmark, and the averages are pulled up by a few big winners. About 1 in 9 purchases
+cannot be scored (companies later acquired or delisted have no price history), so that statement may change
+once we add a data source that keeps those stocks. A blank means no tag.
+
+**Timing.** Insiders file up to two business days after a trade, and quarterly SEC data lags the newest filings,
+so the newest rows are the least verified.
+About 1 in 20 purchases is filed more than 5 days after the trade, and about 1 in 60 more than 30 days after.
+Results are measured from the trade date, so for those late filings part of the move happened before the public could see it.
+
+*This is research information, not investment advice. Past results do not predict future returns.*
+
+Corrections and questions: thebuyerledger@gmail.com
+""")
