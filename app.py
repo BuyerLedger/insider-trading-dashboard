@@ -534,12 +534,18 @@ def load_filtered_feed(selected_year, selected_month, max_rows):
 
 
 @st.cache_data(ttl=600)
-def load_full_history_for_directory(limit_rows=60000):
+def load_full_history_for_directory(limit_rows=60000, buyer_key=None):
     """Fast load using ONLY pre-computed Supabase columns (zero live yfinance calls) so Tab 2 loads instantaneously."""
     conn = get_db_connection()
     try:
         # Each row is attributed to a BUYER (a person plus the funds/firms filing with them),
         # built by build_buyer_groups.py + link_buyers.sql. Rows with no buyer yet fall back to the name.
+        _where, _params = "", []
+        if buyer_key:
+            if str(buyer_key).startswith("b"):
+                _where, _params = "WHERE t.buyer_id = %s", [int(str(buyer_key)[1:])]
+            else:
+                _where, _params = "WHERE t.buyer_id IS NULL AND v.insider_name = %s", [str(buyer_key)[2:]]
         query = f"""
             SELECT v.*, t.buyer_id, b.display_name AS buyer_name, b.member_names,
                    s.tags AS sig_tags, s.mom_30d_pct AS sig_mom30, s.mom_90d_pct AS sig_mom90,
@@ -549,10 +555,11 @@ def load_full_history_for_directory(limit_rows=60000):
             LEFT JOIN insider_trades t ON t.id = v.id
             LEFT JOIN buyers b ON b.buyer_id = t.buyer_id
             LEFT JOIN signal_log s ON s.id = v.id
+            {_where}
             ORDER BY v.transaction_date DESC
             LIMIT %s;
         """
-        df = pd.read_sql(query, conn, params=[int(limit_rows)])
+        df = pd.read_sql(query, conn, params=_params + [int(limit_rows)])
     finally:
         conn.close()
 
@@ -621,9 +628,37 @@ def filter_out_institutions(df, hide_flag):
     ].reset_index(drop=True)
 
 
-@st.cache_data(ttl=600, show_spinner="Loading buyer records...")
+@st.cache_data(ttl=300)
+def load_buyer_summary(hide_flag):
+    """Fast path: the finished table written by build_buyer_summary.py. Returns None if it is not there yet."""
+    conn = get_db_connection()
+    try:
+        df = pd.read_sql(
+            """SELECT latest_purchase AS "Latest Purchase", buyer_key AS "Buyer Key", search_text AS "Search Text",
+                      insider_name AS "Insider Name", track_record_rating AS "Track Record Rating",
+                      latest_ticker AS "Latest Ticker", all_tickers AS "All Tickers", purchases AS "Purchases",
+                      buying_episodes AS "Buying Episodes", matured_episodes AS "Matured Episodes",
+                      no_price_data AS "No Price Data", avg_60d_alpha AS "Avg 60D Alpha",
+                      avg_180d_alpha AS "Avg 180D Alpha", total_invested AS "Total Invested ($)"
+               FROM buyer_summary WHERE variant = %s""",
+            conn, params=["no_institutions" if hide_flag else "all"])
+    except Exception:
+        return None
+    finally:
+        conn.close()
+    return df if not df.empty else None
+
+
 def build_buyer_table(hide_flag):
-    """The whole buyers table, built once and cached (it used to be rebuilt on every click and keystroke)."""
+    fast = load_buyer_summary(hide_flag)
+    if fast is not None:
+        return fast
+    return build_buyer_table_live(hide_flag)
+
+
+@st.cache_data(ttl=600, show_spinner="Loading buyer records (first time only)...")
+def build_buyer_table_live(hide_flag):
+    """Slow fallback: builds the whole buyers table from raw rows (used only if buyer_summary is empty)."""
     dir_source = filter_out_institutions(load_full_history_for_directory(), hide_flag)
     if dir_source.empty:
         return pd.DataFrame()
@@ -975,10 +1010,9 @@ if view == VIEW_FEED:
 
 else:
 
-    dir_raw = load_full_history_for_directory()
-    dir_source = filter_out_institutions(dir_raw, hide_institutions)
+    _all_buyers = build_buyer_table(hide_institutions)
 
-    if not dir_source.empty:
+    if not _all_buyers.empty:
         _s1, _s2, _s3 = st.columns([4, 2, 2])
         search_query = _s1.text_input("Search", "", key="dir_search", placeholder="🔍 Search buyer name or ticker",
                                       label_visibility="collapsed")
@@ -986,7 +1020,7 @@ else:
                                   help="Only buyers with 3 or more buying episodes old enough to have a measured result.")
         more_cols = _s3.checkbox("More columns", value=False)
 
-        agg_df = build_buyer_table(hide_institutions)
+        agg_df = _all_buyers
 
         if search_query:
             q = search_query.upper()
@@ -1072,7 +1106,7 @@ else:
                       help="The same measure after 180 days.")
 
             # Enrich ONLY the selected buyer's trades on demand (fast!)
-            raw_buyer_df = dir_source[dir_source["buyer_key"] == chosen_key].copy()
+            raw_buyer_df = load_full_history_for_directory(5000, chosen_key).copy()
             enriched_buyer_df = enrich_dataframe(raw_buyer_df).sort_values(by="parsed_date", ascending=False)
 
             purchaser_trades = enriched_buyer_df[[
