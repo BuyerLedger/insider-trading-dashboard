@@ -543,9 +543,11 @@ def load_full_history_for_directory(limit_rows=60000, buyer_key=None):
         _where, _params = "", []
         if buyer_key:
             if str(buyer_key).startswith("b"):
-                _where, _params = "WHERE t.buyer_id = %s", [int(str(buyer_key)[1:])]
+                _where, _params = ("WHERE v.id IN (SELECT id FROM insider_trades WHERE buyer_id = %s)",
+                               [int(str(buyer_key)[1:])])
             else:
-                _where, _params = "WHERE t.buyer_id IS NULL AND v.insider_name = %s", [str(buyer_key)[2:]]
+                _where, _params = ("WHERE v.id IN (SELECT id FROM insider_trades WHERE buyer_id IS NULL AND insider_name = %s)",
+                               [str(buyer_key)[2:]])
         query = f"""
             SELECT v.*, t.buyer_id, b.display_name AS buyer_name, b.member_names,
                    s.tags AS sig_tags, s.mom_30d_pct AS sig_mom30, s.mom_90d_pct AS sig_mom90,
