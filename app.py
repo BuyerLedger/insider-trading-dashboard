@@ -760,25 +760,49 @@ show_owner_stats()
 
 SUBSTACK_URL = "https://buyerledger.substack.com/subscribe"
 
-_logo_col, _title_col = st.columns([1, 9])
+st.markdown(
+    "<style>.block-container{padding-top:1.2rem !important;} "
+    "div[data-testid='stRadio']{margin-bottom:-0.6rem;}</style>",
+    unsafe_allow_html=True,
+)
+_logo_col, _title_col = st.columns([1, 14])
 with _logo_col:
     if os.path.exists("logo.png"):
-        st.image("logo.png", width=90)
+        st.image("logo.png", width=44)
 with _title_col:
-    st.title("Buyer Ledger")
-    st.caption("Insider buying, brought to life.")
-st.caption(f"Insider purchases of $50,000+, tracked by buyer · [Free weekly issue]({SUBSTACK_URL})")
+    st.markdown(
+        "<div style='font-size:1.7rem;font-weight:700;line-height:1.1;margin-top:2px'>Buyer Ledger "
+        "<span style='font-size:0.95rem;font-weight:400;color:#888'>· Insider buying, brought to life.</span></div>",
+        unsafe_allow_html=True,
+    )
 
 VIEW_BUYERS = "🕵️ Buyers & track records"
 VIEW_FEED = "📊 Latest purchases"
 # Only the selected view runs (st.tabs ran BOTH on every click, which made the page slow, especially on phones).
-view = st.radio("View", [VIEW_BUYERS, VIEW_FEED], horizontal=True,
-                label_visibility="collapsed", key="main_view")
+_v_col, _link_col = st.columns([4, 2])
+with _v_col:
+    view = st.radio("View", [VIEW_BUYERS, VIEW_FEED], horizontal=True,
+                    label_visibility="collapsed", key="main_view")
+with _link_col:
+    st.caption(f"[Free weekly issue]({SUBSTACK_URL})")
 
 st.sidebar.header("Filter Dashboard")
 hide_institutions = st.sidebar.checkbox(
     "Hide Institutional / Fund Entities", value=False
 )
+
+_MONTHS = ["All Months", "January", "February", "March", "April", "May", "June",
+           "July", "August", "September", "October", "November", "December"]
+
+if view == VIEW_BUYERS:
+    buyer_year = st.sidebar.selectbox("Latest purchase: year", ["All Years", "2026", "2025", "2024"])
+    buyer_month = st.sidebar.selectbox("Latest purchase: month", _MONTHS, index=0)
+    buyer_ratings = st.sidebar.multiselect(
+        "Track record rating", ["Strong", "Medium", "Poor", "Too early to rate"],
+        help="Show only buyers with these ratings. Leave empty to show all.")
+    buyer_min_eps = st.sidebar.slider(
+        "Minimum episodes with results", 0, 10, 0,
+        help="Hide buyers with fewer buying episodes old enough to have a measured result.")
 
 if view == VIEW_FEED:
     selected_year = st.sidebar.selectbox(
@@ -837,7 +861,16 @@ if view == VIEW_FEED:
         if show_flags_only:
             display_source = display_source[display_source["Signals"] != ""]
 
-        st.caption("Tap a row for details. 🧪 Tags are experimental, not predictions.")
+        feed_search = st.text_input("Search", "", key="feed_search",
+                                    placeholder="🔍 Search ticker, insider or title (searches the rows loaded; raise Max Rows in the sidebar for more)",
+                                    label_visibility="collapsed")
+        if feed_search.strip():
+            _q = feed_search.strip().upper()
+            display_source = display_source[
+                display_source["ticker"].astype(str).str.upper().str.contains(_q, regex=False, na=False)
+                | display_source["insider_name"].astype(str).str.upper().str.contains(_q, regex=False, na=False)
+                | display_source["insider_title"].astype(str).str.upper().str.contains(_q, regex=False, na=False)
+            ]
 
         # The main columns are always shown. The rest sit behind a sidebar checkbox so the table fits
         # on screen, and every detail is also shown when you click a row.
@@ -933,17 +966,17 @@ if view == VIEW_FEED:
         st.warning("No transactions found for the selected filters.")
 
 else:
-    st.caption("Newest buyers first. Tap a buyer to see their track record.")
 
     dir_raw = load_full_history_for_directory()
     dir_source = filter_out_institutions(dir_raw, hide_institutions)
 
     if not dir_source.empty:
-        search_query = st.text_input("🔍 Search by buyer name or ticker:", "", key="dir_search")
-        _f1, _f2 = st.columns(2)
-        rated_only = _f1.checkbox("Only buyers with a track record", value=False,
-                                  help="Buyers with 3 or more buying episodes old enough to have a measured result.")
-        more_cols = _f2.checkbox("Show more columns", value=False)
+        _s1, _s2, _s3 = st.columns([4, 2, 2])
+        search_query = _s1.text_input("Search", "", key="dir_search", placeholder="🔍 Search buyer name or ticker",
+                                      label_visibility="collapsed")
+        rated_only = _s2.checkbox("Has track record", value=False,
+                                  help="Only buyers with 3 or more buying episodes old enough to have a measured result.")
+        more_cols = _s3.checkbox("More columns", value=False)
 
         agg_df = build_buyer_table(hide_institutions)
 
@@ -957,6 +990,17 @@ else:
 
         if rated_only:
             agg_df = agg_df[~agg_df["Track Record Rating"].str.startswith("⏳")]
+        if buyer_year != "All Years":
+            agg_df = agg_df[agg_df["Latest Purchase"].str[:4] == buyer_year]
+        if buyer_month != "All Months":
+            agg_df = agg_df[agg_df["Latest Purchase"].str[5:7].astype(int) == _MONTHS.index(buyer_month)]
+        if buyer_ratings:
+            _mask = pd.Series(False, index=agg_df.index)
+            for _r in buyer_ratings:
+                _mask |= agg_df["Track Record Rating"].str.contains(_r, regex=False)
+            agg_df = agg_df[_mask]
+        if buyer_min_eps:
+            agg_df = agg_df[agg_df["Matured Episodes"] >= buyer_min_eps]
 
         agg_df = agg_df.sort_values(by="Latest Purchase", ascending=False).reset_index(drop=True)
 
