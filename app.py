@@ -761,8 +761,16 @@ show_owner_stats()
 SUBSTACK_URL = "https://buyerledger.substack.com/subscribe"
 
 st.markdown(
-    "<style>.block-container{padding-top:1.2rem !important;} "
-    "div[data-testid='stRadio']{margin-bottom:-0.6rem;}</style>",
+    "<style>"
+    ".block-container{padding-top:2.6rem !important;padding-bottom:1rem !important;} "
+    "header[data-testid='stHeader']{height:2.4rem !important;} "
+    "div[data-testid='stVerticalBlock']{gap:0.45rem !important;} "
+    "div[data-testid='stHorizontalBlock']{gap:0.5rem !important;} "
+    "div[data-testid='stImage']{margin:0 !important;} "
+    "div[data-testid='stRadio']{margin:0 !important;} "
+    "div[data-testid='stTextInput']{margin:0 !important;} "
+    "hr{margin:0.6rem 0 !important;}"
+    "</style>",
     unsafe_allow_html=True,
 )
 _logo_col, _title_col = st.columns([1, 14])
