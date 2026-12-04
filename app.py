@@ -1109,6 +1109,9 @@ else:
 
             # Enrich ONLY the selected buyer's trades on demand (fast!)
             raw_buyer_df = load_full_history_for_directory(5000, chosen_key).copy()
+            if raw_buyer_df.empty:
+                st.info("No trade rows found for this buyer (key: " + str(chosen_key) + "). Please tell the site owner.")
+                st.stop()
             enriched_buyer_df = enrich_dataframe(raw_buyer_df).sort_values(by="parsed_date", ascending=False)
 
             purchaser_trades = enriched_buyer_df[[
